@@ -1,4 +1,4 @@
-import { Head } from '@inertiajs/react';
+import { Head, usePage } from '@inertiajs/react';
 import {
     CheckCircle2,
     Code2,
@@ -11,6 +11,7 @@ import {
 import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { getRoleTheme } from '@/lib/role-theme';
 
 interface ApiEndpoint {
     method: string;
@@ -23,6 +24,11 @@ interface AndroidGuideProps {
 }
 
 export default function AndroidGuide({ apiEndpoints }: AndroidGuideProps) {
+    const { auth } = usePage<{
+        auth?: { user?: { role?: string } | null };
+    }>().props;
+    const theme = getRoleTheme(auth?.user?.role);
+
     const [activeResponse, setActiveResponse] = useState<string>(
         '// Klik tombol "Test Live JSON" pada salah satu endpoint di atas untuk melihat respons API Android.',
     );
@@ -54,7 +60,9 @@ export default function AndroidGuide({ apiEndpoints }: AndroidGuideProps) {
             <Head title="Integrasi Android & Mobile API" />
 
             <div className="flex flex-1 flex-col gap-6 p-4 md:p-6">
-                <div className="rounded-2xl border border-blue-500/20 bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 p-6 text-white">
+                <div
+                    className={`rounded-2xl border p-6 text-white ${theme.darkHeroBanner}`}
+                >
                     <Badge className="mb-2 bg-emerald-500 text-white">
                         Tidak Perlu Buat dari Awal!
                     </Badge>
@@ -191,7 +199,7 @@ export default function AndroidGuide({ apiEndpoints }: AndroidGuideProps) {
                 <div className="grid gap-6 lg:grid-cols-12">
                     <div className="rounded-2xl border border-border bg-card p-5 shadow-xs lg:col-span-6">
                         <div className="mb-4 flex items-center gap-2">
-                            <Code2 className="size-5 text-blue-600" />
+                            <Code2 className={`size-5 ${theme.iconText}`} />
                             <div>
                                 <h2 className="text-lg font-bold">
                                     Daftar Endpoint REST API Android (v1)
@@ -240,7 +248,9 @@ export default function AndroidGuide({ apiEndpoints }: AndroidGuideProps) {
                                             }
                                             className="shrink-0 gap-1.5 text-xs"
                                         >
-                                            <Play className="size-3.5 text-blue-600" />
+                                            <Play
+                                                className={`size-3.5 ${theme.iconText}`}
+                                            />
                                             <span>
                                                 {loadingPath === ep.path
                                                     ? 'Loading...'

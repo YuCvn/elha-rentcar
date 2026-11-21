@@ -5,12 +5,24 @@ namespace Tests\Feature;
 use App\Models\Booking;
 use App\Models\Car;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class RentalApplicationTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->travelTo(Carbon::create(2026, 11, 1, 9, 0, 0, 'Asia/Jakarta'));
+    }
 
     public function test_initial_database_has_zero_bookings_and_fifteen_available_cars(): void
     {
@@ -312,6 +324,7 @@ class RentalApplicationTest extends TestCase
 
         $newStaff = User::query()->where('email', 'marketing.baru@elha.co.id')->firstOrFail();
         $this->assertSame('marketing', $newStaff->role);
+        $this->assertTrue($newStaff->hasVerifiedEmail());
 
         // Ubah role ke admin
         $this->actingAs($owner)->patch(route('users.role', $newStaff), [
@@ -337,12 +350,13 @@ class RentalApplicationTest extends TestCase
         $carsRes = $this->getJson('/api/v1/cars?status=available');
         $carsRes->assertOk()->assertJsonPath('status', 'success');
 
-        $car = Car::query()->firstOrFail();
+        $car = Car::query()->where('status', 'available')->firstOrFail();
 
         $createBookingRes = $this->postJson('/api/v1/bookings', [
             'car_id' => $car->id,
             'customer_name' => 'Pengguna Android Elha',
             'customer_phone' => '081987654321',
+            'customer_address' => 'Jl. Otto Iskandardinata No. 45 Subang',
             'start_date' => '2026-11-20',
             'end_date' => '2026-11-22',
             'with_driver' => true,
@@ -633,5 +647,926 @@ class RentalApplicationTest extends TestCase
         $this->assertStringContainsString('ELH-NOV-001', $csvContent);
         $this->assertStringContainsString("'=cmd|test", $csvContent);
         $this->assertStringNotContainsString('ELH-OCT-001', $csvContent);
+    }
+
+    public function test_sensitive_documents_are_stored_privately_authorized_and_cleaned_up_on_replace_or_delete(): void
+    {
+        Storage::fake('local');
+
+        $this->get(route('home'));
+        $car = Car::query()->where('status', 'available')->firstOrFail();
+
+        $booking = Booking::query()->create([
+            'booking_code' => 'ELH-PRIV-001',
+            'car_id' => $car->id,
+            'customer_name' => 'Pelanggan Privat',
+            'customer_phone' => '081234567890',
+            'customer_address' => 'Jl. Pejuang 45 Subang',
+            'start_date' => '2026-11-20',
+            'end_date' => '2026-11-22',
+            'total_days' => 2,
+            'with_driver' => false,
+            'pickup_location' => 'Kantor Elha',
+            'return_location' => 'Kantor Elha',
+            'car_price_per_day' => 400000,
+            'driver_fee_total' => 0,
+            'total_price' => 800000,
+            'status' => 'pending',
+            'payment_status' => 'unpaid',
+            'payment_method' => 'transfer_bank',
+        ]);
+
+        $marketingA = User::factory()->create(['role' => 'marketing']);
+        $marketingB = User::factory()->create(['role' => 'marketing']);
+        $admin = User::factory()->create(['role' => 'admin']);
+        $owner = User::factory()->create(['role' => 'owner']);
+        $customer = User::factory()->create(['role' => 'customer']);
+
+        $ktpV1 = UploadedFile::fake()->create('ktp_v1.jpg', 120, 'image/jpeg');
+        $simV1 = UploadedFile::fake()->create('sim_v1.jpg', 120, 'image/jpeg');
+        $kkV1 = UploadedFile::fake()->create('kk_v1.pdf', 150, 'application/pdf');
+        $proofV1 = UploadedFile::fake()->create('bukti_v1.png', 120, 'image/png');
+
+        $this->actingAs($marketingA)->post(route('bookings.marketing.verify', $booking), [
+            'customer_ktp_number' => '3213011505900001',
+            'customer_sim_number' => '900513210099',
+            'customer_kk_number' => '3213010101150002',
+            'start_date' => '2026-11-20',
+            'end_date' => '2026-11-22',
+            'payment_method' => 'transfer_bank',
+            'payment_status' => 'dp',
+            'ktp_photo' => $ktpV1,
+            'sim_photo' => $simV1,
+            'kk_photo' => $kkV1,
+            'payment_proof' => $proofV1,
+        ])->assertRedirect();
+
+        $booking->refresh();
+        $oldKtpPath = (string) $booking->ktp_photo_url;
+        $simPath = (string) $booking->sim_photo_url;
+        $kkPath = (string) $booking->kk_photo_url;
+        $proofPath = (string) $booking->payment_proof_url;
+
+        // Pastikan disimpan di disk local (private), BUKAN di /uploads/bookings publik
+        $this->assertStringStartsWith('bookings/ktp_', $oldKtpPath);
+        Storage::disk('local')->assertExists($oldKtpPath);
+        Storage::disk('local')->assertExists($simPath);
+        Storage::disk('local')->assertExists($kkPath);
+        Storage::disk('local')->assertExists($proofPath);
+
+        // 1. Otorisasi akses dokumen:
+        // - Marketing A (pemilik), Admin, dan Owner diizinkan (200 OK)
+        $this->actingAs($marketingA)->get(route('bookings.documents.show', [$booking, 'ktp']))->assertOk();
+        $this->actingAs($admin)->get(route('bookings.documents.show', [$booking, 'sim']))->assertOk();
+        $this->actingAs($owner)->get(route('bookings.documents.show', [$booking, 'payment_proof']))->assertOk();
+
+        // - Marketing B (bukan pemilik) dan Customer ditolak (403 Forbidden)
+        $this->actingAs($marketingB)->get(route('bookings.documents.show', [$booking, 'ktp']))->assertForbidden();
+        $this->actingAs($customer)->get(route('bookings.documents.show', [$booking, 'ktp']))->assertForbidden();
+
+        // - Guest (tanpa login) diarahkan ke halaman login
+        auth()->logout();
+        $this->get(route('bookings.documents.show', [$booking, 'ktp']))->assertRedirect();
+
+        // 2. Penggantian file dokumen menghapus file lama dari storage privat
+        $ktpV2 = UploadedFile::fake()->create('ktp_v2.jpg', 120, 'image/jpeg');
+        $this->actingAs($marketingA)->post(route('bookings.marketing.verify', $booking), [
+            'customer_ktp_number' => '3213011505900001',
+            'customer_sim_number' => '900513210099',
+            'customer_kk_number' => '3213010101150002',
+            'start_date' => '2026-11-20',
+            'end_date' => '2026-11-22',
+            'payment_method' => 'transfer_bank',
+            'payment_status' => 'dp',
+            'ktp_photo' => $ktpV2,
+        ])->assertRedirect();
+
+        $booking->refresh();
+        $newKtpPath = (string) $booking->ktp_photo_url;
+        $this->assertNotSame($oldKtpPath, $newKtpPath);
+        Storage::disk('local')->assertMissing($oldKtpPath);
+        Storage::disk('local')->assertExists($newKtpPath);
+
+        // 3. Penghapusan booking oleh Admin otomatis menghapus seluruh file dokumen dari storage privat
+        $this->actingAs($admin)->delete(route('bookings.destroy', $booking))->assertRedirect();
+        Storage::disk('local')->assertMissing($newKtpPath);
+        Storage::disk('local')->assertMissing($simPath);
+        Storage::disk('local')->assertMissing($kkPath);
+        Storage::disk('local')->assertMissing($proofPath);
+    }
+
+    public function test_public_lookup_endpoints_mask_phone_and_strip_all_sensitive_identity_and_internal_fields(): void
+    {
+        $this->get(route('home'));
+        $car = Car::query()->where('status', 'available')->firstOrFail();
+
+        $booking = Booking::query()->create([
+            'booking_code' => 'ELH-202611-SAFE',
+            'car_id' => $car->id,
+            'customer_name' => 'Rizky Pratama',
+            'customer_phone' => '081298765432',
+            'customer_email' => 'rizky.rahasia@example.com',
+            'customer_address' => 'Jl. Rahasia Negara No. 99 Subang',
+            'customer_identity_number' => '3213019999990001',
+            'customer_ktp_number' => '3213019999990001',
+            'customer_sim_number' => '900513219999',
+            'customer_kk_number' => '3213018888880002',
+            'ktp_photo_url' => 'bookings/ktp_secret.jpg',
+            'sim_photo_url' => 'bookings/sim_secret.jpg',
+            'kk_photo_url' => 'bookings/kk_secret.pdf',
+            'payment_proof_url' => 'bookings/bukti_secret.png',
+            'start_date' => '2026-11-20',
+            'end_date' => '2026-11-22',
+            'total_days' => 2,
+            'with_driver' => true,
+            'pickup_location' => 'Kantor Elha Subang',
+            'return_location' => 'Kantor Elha Subang',
+            'car_price_per_day' => 450000,
+            'driver_fee_total' => 300000,
+            'total_price' => 1200000,
+            'status' => 'waiting_admin',
+            'payment_status' => 'dp',
+            'payment_method' => 'transfer_bank',
+            'notes' => 'Catatan pribadi pelanggan',
+            'marketing_notes' => 'Catatan internal rahasia staf marketing',
+        ]);
+
+        $forbiddenKeys = [
+            'customer_ktp_number',
+            'customer_sim_number',
+            'customer_kk_number',
+            'customer_identity_number',
+            'customer_address',
+            'customer_email',
+            'ktp_photo_url',
+            'sim_photo_url',
+            'kk_photo_url',
+            'payment_proof_url',
+            'marketing_notes',
+            'notes',
+            'user_id',
+        ];
+
+        // 1. Cek endpoint Inertia publik: GET /?code=ELH-202611-SAFE
+        $webRes = $this->get(route('home', ['code' => 'ELH-202611-SAFE']));
+        $webRes->assertOk();
+        $lookedUpWeb = $webRes->viewData('page')['props']['lookedUpBooking'] ?? null;
+        $this->assertIsArray($lookedUpWeb);
+        $this->assertSame('ELH-202611-SAFE', $lookedUpWeb['booking_code']);
+        $this->assertSame('0812****5432', $lookedUpWeb['customer_phone']);
+
+        foreach ($forbiddenKeys as $forbiddenKey) {
+            $this->assertArrayNotHasKey($forbiddenKey, $lookedUpWeb, "Field sensitif {$forbiddenKey} bocor di GuestController::welcome!");
+        }
+
+        // 2. Cek endpoint REST API publik: GET /api/v1/bookings/lookup/ELH-202611-SAFE
+        $apiRes = $this->getJson('/api/v1/bookings/lookup/ELH-202611-SAFE');
+        $apiRes->assertOk()
+            ->assertJsonPath('data.booking_code', 'ELH-202611-SAFE')
+            ->assertJsonPath('data.customer_phone', '0812****5432');
+
+        $lookedUpApi = $apiRes->json('data');
+        $this->assertIsArray($lookedUpApi);
+        foreach ($forbiddenKeys as $forbiddenKey) {
+            $this->assertArrayNotHasKey($forbiddenKey, $lookedUpApi, "Field sensitif {$forbiddenKey} bocor di RentalApiController::lookupBooking!");
+        }
+    }
+
+    public function test_api_v1_enforces_business_rules_honeypot_and_hides_internal_metrics(): void
+    {
+        $statsRes = $this->getJson('/api/v1/stats');
+        $statsRes->assertOk();
+        $statsData = $statsRes->json('data');
+        $this->assertIsArray($statsData);
+        $this->assertArrayHasKey('total_cars', $statsData);
+        $this->assertArrayHasKey('available_cars', $statsData);
+        $this->assertArrayNotHasKey('total_bookings', $statsData);
+        $this->assertArrayNotHasKey('active_bookings', $statsData);
+        $this->assertArrayNotHasKey('rented_cars', $statsData);
+        $this->assertArrayNotHasKey('maintenance_cars', $statsData);
+
+        $car = Car::query()->where('status', 'available')->firstOrFail();
+
+        // 1. Tolak jika format nomor HP tidak valid atau alamat kosong di API
+        $this->postJson('/api/v1/bookings', [
+            'car_id' => $car->id,
+            'customer_name' => 'Tester API',
+            'customer_phone' => '12345',
+            'start_date' => '2026-11-20',
+            'end_date' => '2026-11-22',
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['customer_phone', 'customer_address']);
+
+        // 2. Tolak jika mobil berstatus maintenance di API
+        $car->update(['status' => 'maintenance']);
+        $this->postJson('/api/v1/bookings', [
+            'car_id' => $car->id,
+            'customer_name' => 'Tester API',
+            'customer_phone' => '081234567890',
+            'customer_address' => 'Jl. Otista No. 12 Subang',
+            'start_date' => '2026-11-20',
+            'end_date' => '2026-11-22',
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['car_id']);
+
+        $car->update(['status' => 'available']);
+
+        // 3. Tolak jika field honeypot (website) terisi oleh bot di API maupun Web
+        $this->postJson('/api/v1/bookings', [
+            'car_id' => $car->id,
+            'customer_name' => 'Bot Spam',
+            'customer_phone' => '081234567890',
+            'customer_address' => 'Jl. Otista No. 12 Subang',
+            'start_date' => '2026-11-20',
+            'end_date' => '2026-11-22',
+            'website' => 'https://spam-bot.invalid',
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['website']);
+
+        $this->post(route('public.bookings.store'), [
+            'car_id' => $car->id,
+            'customer_name' => 'Bot Spam Web',
+            'customer_phone' => '081234567890',
+            'customer_address' => 'Jl. Otista No. 12 Subang',
+            'start_date' => '2026-11-20',
+            'end_date' => '2026-11-22',
+            'website' => 'https://spam-bot.invalid',
+        ])->assertSessionHasErrors(['website']);
+    }
+
+    public function test_authorization_hardening_owner_self_demotion_image_url_and_security_headers(): void
+    {
+        $owner = User::factory()->create(['role' => 'owner']);
+        $admin = User::factory()->create(['role' => 'admin']);
+        $marketing = User::factory()->create(['role' => 'marketing']);
+        $customer = User::factory()->create(['role' => 'customer']);
+
+        // 1. /android-guide hanya boleh diakses Admin & Owner, ditolak untuk Marketing & Customer
+        $this->actingAs($admin)->get(route('android.guide'))->assertOk();
+        $this->actingAs($owner)->get(route('android.guide'))->assertOk();
+        $this->actingAs($marketing)->get(route('android.guide'))->assertForbidden();
+        $this->actingAs($customer)->get(route('android.guide'))->assertForbidden();
+
+        // 2. Owner dilarang menurunkan role akunnya sendiri (Self-Demotion) atau menghapus dirinya sendiri
+        $this->actingAs($owner)->patch(route('users.role', $owner), [
+            'role' => 'admin',
+        ])->assertForbidden();
+        $this->assertSame('owner', $owner->fresh()?->role);
+
+        $this->actingAs($owner)->delete(route('users.destroy', $owner))->assertForbidden();
+        $this->assertNotNull(User::query()->find($owner->id));
+
+        // 3. Validasi image_url wajib berupa URL http/https yang valid
+        $this->actingAs($admin)->post(route('fleet.store'), [
+            'name' => 'Mobil URL Rusak',
+            'brand' => 'Toyota',
+            'category' => 'MPV',
+            'license_plate' => 'T 7777 BAD',
+            'year' => 2025,
+            'transmission' => 'Automatic',
+            'fuel_type' => 'Bensin',
+            'seats' => 7,
+            'price_per_day' => 450000,
+            'with_driver_price' => 150000,
+            'status' => 'available',
+            'image_url' => 'javascript:alert(1)',
+        ])->assertSessionHasErrors(['image_url']);
+
+        // 4. Pastikan HTTP Security Headers terpasang pada response
+        $homeRes = $this->get(route('home'));
+        $homeRes->assertOk()
+            ->assertHeader('X-Frame-Options', 'SAMEORIGIN')
+            ->assertHeader('X-Content-Type-Options', 'nosniff')
+            ->assertHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
+            ->assertHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+        $this->assertNotEmpty($homeRes->headers->get('Content-Security-Policy'));
+    }
+
+    public function test_double_booking_is_prevented_and_pre_booking_on_rented_car_for_future_dates_succeeds(): void
+    {
+        $this->get(route('home'));
+        $car = Car::query()->where('status', 'available')->firstOrFail();
+
+        // 1. Pelanggan pertama memesan plat spesifik untuk 10-13 November 2026
+        $this->post(route('public.bookings.store'), [
+            'car_id' => $car->id,
+            'customer_name' => 'Penyewa Pertama',
+            'customer_phone' => '081211112222',
+            'customer_address' => 'Jl. Otista No. 10 Subang',
+            'start_date' => '2026-11-10',
+            'end_date' => '2026-11-13',
+            'plate_option' => 'specific',
+        ])->assertRedirect();
+
+        // 2. Pelanggan kedua mencoba memesan plat yang sama pada tanggal yang bentrok (12-15 November 2026) -> Ditolak!
+        $this->post(route('public.bookings.store'), [
+            'car_id' => $car->id,
+            'customer_name' => 'Penyewa Bentrok Web',
+            'customer_phone' => '081233334444',
+            'customer_address' => 'Jl. Otista No. 20 Subang',
+            'start_date' => '2026-11-12',
+            'end_date' => '2026-11-15',
+            'plate_option' => 'specific',
+        ])->assertSessionHasErrors(['car_id']);
+
+        // Begitu pula via REST API pada tanggal bentrok -> 422
+        $this->postJson('/api/v1/bookings', [
+            'car_id' => $car->id,
+            'customer_name' => 'Penyewa Bentrok API',
+            'customer_phone' => '081233334444',
+            'customer_address' => 'Jl. Otista No. 20 Subang',
+            'start_date' => '2026-11-11',
+            'end_date' => '2026-11-12',
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['car_id']);
+
+        // 3. Namun Pre-Booking untuk minggu berikutnya (20-22 November 2026) ketika mobil sedang berstatus 'rented' -> BERHASIL!
+        $car->update(['status' => 'rented']);
+        $this->post(route('public.bookings.store'), [
+            'car_id' => $car->id,
+            'customer_name' => 'Penyewa Pre-Booking Minggu Depan',
+            'customer_phone' => '081255556666',
+            'customer_address' => 'Jl. Pejuang 45 Subang',
+            'start_date' => '2026-11-20',
+            'end_date' => '2026-11-22',
+            'plate_option' => 'specific',
+        ])->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $preBooked = Booking::query()->where('customer_name', 'Penyewa Pre-Booking Minggu Depan')->first();
+        $this->assertNotNull($preBooked);
+        $this->assertSame($car->id, $preBooked->car_id);
+    }
+
+    public function test_deleting_car_uses_soft_deletes_and_preserves_booking_history_and_owner_revenue(): void
+    {
+        $this->get(route('home'));
+        $car = Car::query()->where('status', 'available')->firstOrFail();
+
+        $booking = Booking::query()->create([
+            'booking_code' => 'ELH-HIST-001',
+            'car_id' => $car->id,
+            'customer_name' => 'Pelanggan Historis',
+            'customer_phone' => '081277778888',
+            'customer_address' => 'Subang Kota',
+            'start_date' => '2026-11-01',
+            'end_date' => '2026-11-03',
+            'total_days' => 2,
+            'with_driver' => false,
+            'pickup_location' => 'Kantor Elha',
+            'return_location' => 'Kantor Elha',
+            'car_price_per_day' => 500000,
+            'driver_fee_total' => 0,
+            'total_price' => 1000000,
+            'status' => 'completed',
+            'payment_status' => 'paid',
+            'payment_method' => 'transfer_bank',
+            'confirmed_by_admin_at' => now(),
+        ]);
+
+        $admin = User::factory()->create(['role' => 'admin']);
+        $owner = User::factory()->create(['role' => 'owner']);
+
+        // Admin menghapus mobil dari katalog armada
+        $resDelete = $this->actingAs($admin)->delete(route('fleet.destroy', $car));
+        $resDelete->assertRedirect();
+
+        // Pastikan flash toast juga di-bridge ke inertia.flash_data
+        $this->assertNotEmpty(session('inertia.flash_data.toast.message'));
+
+        // Mobil ter-soft-delete dari daftar aktif, tetapi riwayat booking & relasi car tetap utuh!
+        $this->assertSoftDeleted('cars', ['id' => $car->id]);
+        $preservedBooking = Booking::query()->with('car')->find($booking->id);
+        $this->assertNotNull($preservedBooking);
+        $this->assertNotNull($preservedBooking->car);
+        $this->assertSame($car->license_plate, $preservedBooking->car->license_plate);
+
+        // Laporan CSV Owner tetap mencatat transaksi dan omzet dari mobil yang sudah dihapus
+        $csvRes = $this->actingAs($owner)->get(route('reports.monthly.export', ['month' => '2026-11']));
+        $csvRes->assertOk();
+        $csvText = $csvRes->streamedContent();
+        $this->assertStringContainsString('ELH-HIST-001', $csvText);
+        $this->assertStringContainsString($car->license_plate, $csvText);
+    }
+
+    public function test_custom_dp_amount_past_date_rejection_and_overtime_calculation_work_accurately(): void
+    {
+        $this->get(route('home'));
+        $car = Car::query()->where('status', 'available')->firstOrFail();
+
+        // 1. Tanggal masa lalu (sebelum hari ini 2026-11-01) wajib ditolak di Web maupun API
+        $this->post(route('public.bookings.store'), [
+            'car_id' => $car->id,
+            'customer_name' => 'Penyewa Masa Lalu',
+            'customer_phone' => '081211112222',
+            'customer_address' => 'Jl. Otista No. 10 Subang',
+            'start_date' => '2020-05-10',
+            'end_date' => '2020-05-12',
+        ])->assertSessionHasErrors(['start_date']);
+
+        $this->postJson('/api/v1/bookings', [
+            'car_id' => $car->id,
+            'customer_name' => 'Penyewa Masa Lalu API',
+            'customer_phone' => '081211112222',
+            'customer_address' => 'Jl. Otista No. 10 Subang',
+            'start_date' => '2020-05-10',
+            'end_date' => '2020-05-12',
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['start_date']);
+
+        // 2. Perhitungan jam ambil & jam kembali dengan overtime (misal ambil 08:00, kembali besoknya 11:00 = 1 hari + 3 jam overtime @ 10%/jam)
+        $this->post(route('public.bookings.store'), [
+            'car_id' => $car->id,
+            'customer_name' => 'Penyewa Overtime',
+            'customer_phone' => '081299990000',
+            'customer_address' => 'Jl. Pejuang 45 Subang',
+            'start_date' => '2026-11-15',
+            'end_date' => '2026-11-16',
+            'pickup_time' => '08:00',
+            'return_time' => '11:00',
+            'with_driver' => false,
+            'plate_option' => 'specific',
+        ])->assertRedirect();
+
+        $bookingOvertime = Booking::query()->where('customer_name', 'Penyewa Overtime')->firstOrFail();
+        $expectedOvertime = 3 * (int) round($car->price_per_day * 0.10);
+        $this->assertSame(1, $bookingOvertime->total_days);
+        $this->assertSame($expectedOvertime, $bookingOvertime->overtime_fee);
+        $this->assertSame($car->price_per_day + $expectedOvertime, $bookingOvertime->total_price);
+
+        // 3. Verifikasi Marketing dengan DP aktual non-50% (misal Rp 300.000) -> tercatat akurat di laporan Owner
+        $marketing = User::factory()->create(['role' => 'marketing']);
+        $owner = User::factory()->create(['role' => 'owner']);
+
+        $this->actingAs($marketing)->post(route('bookings.marketing.verify', $bookingOvertime), [
+            'customer_ktp_number' => '3213011505900001',
+            'customer_sim_number' => '900513210099',
+            'customer_kk_number' => '3213010101150002',
+            'start_date' => '2026-11-15',
+            'end_date' => '2026-11-16',
+            'pickup_time' => '08:00',
+            'return_time' => '11:00',
+            'payment_method' => 'transfer_bank',
+            'payment_status' => 'dp',
+            'dp_amount' => 300000,
+        ])->assertRedirect();
+
+        $bookingOvertime->refresh();
+        $this->assertSame(300000, $bookingOvertime->dp_amount);
+        $this->assertSame(300000, $bookingOvertime->paid_amount);
+        $this->assertSame(300000, $bookingOvertime->getEffectiveDpAmount());
+
+        $ownerDash = $this->actingAs($owner)->get(route('dashboard'));
+        $ownerDash->assertOk();
+        $this->assertSame(300000, $ownerDash->viewData('page')['props']['stats']['dp_revenue']);
+    }
+
+    public function test_state_machine_transitions_and_owner_fleet_read_only_are_strictly_enforced(): void
+    {
+        $this->get(route('home'));
+        $car = Car::query()->where('status', 'available')->firstOrFail();
+
+        $admin = User::factory()->create(['role' => 'admin']);
+        $owner = User::factory()->create(['role' => 'owner']);
+
+        // 1. Owner hanya Read-Only di /fleet (tidak boleh tambah, edit, ubah status, atau hapus armada)
+        $this->actingAs($owner)->post(route('fleet.store'), [
+            'name' => 'Mobil Owner',
+            'brand' => 'Toyota',
+            'category' => 'MPV',
+            'license_plate' => 'T 1111 OWN',
+            'year' => 2025,
+            'transmission' => 'Automatic',
+            'fuel_type' => 'Bensin',
+            'seats' => 7,
+            'price_per_day' => 450000,
+            'with_driver_price' => 150000,
+            'status' => 'available',
+        ])->assertForbidden();
+
+        $this->actingAs($owner)->put(route('fleet.update', $car), [
+            'name' => 'Edit Owner',
+            'brand' => $car->brand,
+            'category' => $car->category,
+            'license_plate' => $car->license_plate,
+            'year' => $car->year,
+            'transmission' => $car->transmission,
+            'fuel_type' => $car->fuel_type,
+            'seats' => $car->seats,
+            'price_per_day' => $car->price_per_day,
+            'with_driver_price' => $car->with_driver_price,
+            'status' => 'available',
+        ])->assertForbidden();
+
+        $this->actingAs($owner)->patch(route('fleet.status', $car), ['status' => 'maintenance'])->assertForbidden();
+        $this->actingAs($owner)->delete(route('fleet.destroy', $car))->assertForbidden();
+
+        // 2. Admin TIDAK BISA mengonfirmasi booking yang masih 'pending' (belum diverifikasi Marketing / belum ada KTP/SIM/KK)
+        $pendingBooking = Booking::query()->create([
+            'booking_code' => 'ELH-STATE-001',
+            'car_id' => $car->id,
+            'customer_name' => 'Pelanggan Pending',
+            'customer_phone' => '081212341234',
+            'customer_address' => 'Subang',
+            'start_date' => '2026-11-18',
+            'end_date' => '2026-11-19',
+            'total_days' => 1,
+            'with_driver' => false,
+            'pickup_location' => 'Kantor',
+            'return_location' => 'Kantor',
+            'car_price_per_day' => 400000,
+            'driver_fee_total' => 0,
+            'total_price' => 400000,
+            'status' => 'pending',
+            'payment_status' => 'unpaid',
+            'payment_method' => 'transfer_bank',
+        ]);
+
+        $this->actingAs($admin)->patch(route('bookings.admin.confirm', $pendingBooking))->assertStatus(422);
+
+        // 3. Admin TIDAK BISA melompat langsung dari 'confirmed' ke 'completed' tanpa melewati 'ongoing'
+        $pendingBooking->update([
+            'customer_ktp_number' => '3213011505900001',
+            'customer_sim_number' => '900513210099',
+            'customer_kk_number' => '3213010101150002',
+            'status' => 'waiting_admin',
+            'payment_status' => 'dp',
+            'dp_amount' => 200000,
+            'paid_amount' => 200000,
+        ]);
+
+        $this->actingAs($admin)->patch(route('bookings.admin.confirm', $pendingBooking))->assertRedirect();
+        $this->assertSame('confirmed', $pendingBooking->fresh()?->status);
+
+        $this->actingAs($admin)->patch(route('bookings.status', $pendingBooking), [
+            'status' => 'completed',
+        ])->assertStatus(422);
+
+        // 4. Pembatalan dengan status pembayaran 'refunded' diizinkan ketika status 'cancelled'
+        $this->actingAs($admin)->patch(route('bookings.status', $pendingBooking), [
+            'status' => 'cancelled',
+            'payment_status' => 'refunded',
+        ])->assertRedirect();
+
+        $pendingBooking->refresh();
+        $this->assertSame('cancelled', $pendingBooking->status);
+        $this->assertSame('refunded', $pendingBooking->payment_status);
+        $this->assertSame(0, $pendingBooking->paid_amount);
+    }
+
+    public function test_bast_handover_return_checklist_and_printable_invoice_receipt_agreement_work_properly(): void
+    {
+        Storage::fake('local');
+
+        $this->get(route('home'));
+        $car = Car::query()->where('status', 'available')->firstOrFail();
+
+        $marketingA = User::factory()->create(['role' => 'marketing']);
+        $marketingB = User::factory()->create(['role' => 'marketing']);
+        $admin = User::factory()->create(['role' => 'admin']);
+        $owner = User::factory()->create(['role' => 'owner']);
+        $customer = User::factory()->create(['role' => 'customer']);
+
+        $booking = Booking::query()->create([
+            'booking_code' => 'ELH-202611-BAST',
+            'user_id' => $marketingA->id,
+            'car_id' => $car->id,
+            'customer_name' => 'PT Maju Bersama Subang',
+            'customer_phone' => '081288889999',
+            'customer_address' => 'Kawasan Industri Subang Smartpolitan',
+            'customer_ktp_number' => '3213011505900001',
+            'customer_sim_number' => '900513210099',
+            'customer_kk_number' => '3213010101150002',
+            'start_date' => '2026-11-22',
+            'end_date' => '2026-11-24',
+            'total_days' => 2,
+            'with_driver' => false,
+            'pickup_location' => 'Pool Elha Subang',
+            'return_location' => 'Pool Elha Subang',
+            'car_price_per_day' => 500000,
+            'driver_fee_total' => 0,
+            'total_price' => 1000000,
+            'paid_amount' => 1000000,
+            'status' => 'confirmed',
+            'payment_status' => 'paid',
+            'payment_method' => 'transfer_bank',
+            'confirmed_by_admin_at' => now(),
+        ]);
+
+        // 1. Owner & Marketing dilarang menginput BAST
+        $this->actingAs($owner)->post(route('bookings.admin.bast', $booking), [
+            'initial_odometer' => 45000,
+        ])->assertForbidden();
+
+        // 2. Admin mencatat BAST Serah Terima Awal (Check-Out) + transisi ke 'ongoing'
+        $handoverPhoto = UploadedFile::fake()->create('kondisi_awal.jpg', 120, 'image/jpeg');
+        $this->actingAs($admin)->post(route('bookings.admin.bast', $booking), [
+            'initial_odometer' => 45000,
+            'initial_fuel_level' => 'Penuh (100%)',
+            'security_deposit' => 500000,
+            'deposit_status' => 'held',
+            'handover_notes' => 'Bodi mulus, ban serep lengkap',
+            'handover_photo' => $handoverPhoto,
+            'target_status' => 'ongoing',
+        ])->assertRedirect();
+
+        $booking->refresh();
+        $this->assertSame('ongoing', $booking->status);
+        $this->assertSame('rented', $car->fresh()?->status);
+        $this->assertSame(45000, $booking->initial_odometer);
+        $this->assertSame('Penuh (100%)', $booking->initial_fuel_level);
+        $this->assertSame(500000, $booking->security_deposit);
+        $this->assertSame('held', $booking->deposit_status);
+        Storage::disk('local')->assertExists((string) $booking->handover_photo_url);
+
+        // 3. Validasi odometer akhir < odometer awal wajib ditolak
+        $this->actingAs($admin)->post(route('bookings.admin.bast', $booking), [
+            'final_odometer' => 44900,
+        ])->assertSessionHasErrors(['final_odometer']);
+
+        // 4. Admin mencatat BAST Pengembalian (Check-In) + denda kerusakan/overtime + transisi ke 'completed'
+        $returnPhoto = UploadedFile::fake()->create('kondisi_akhir.jpg', 120, 'image/jpeg');
+        $this->actingAs($admin)->post(route('bookings.admin.bast', $booking), [
+            'final_odometer' => 45380,
+            'final_fuel_level' => '3/4 (75%)',
+            'penalty_fee' => 150000,
+            'deposit_status' => 'returned',
+            'damage_notes' => 'Selisih BBM 1 bar (Rp 150.000)',
+            'return_photo' => $returnPhoto,
+            'target_status' => 'completed',
+        ])->assertRedirect();
+
+        $booking->refresh();
+        $this->assertSame('completed', $booking->status);
+        $this->assertSame('available', $car->fresh()?->status);
+        $this->assertSame(45380, $booking->final_odometer);
+        $this->assertSame(150000, $booking->penalty_fee);
+        $this->assertSame(1150000, $booking->total_price);
+        Storage::disk('local')->assertExists((string) $booking->return_photo_url);
+
+        // 5. Halaman cetak dokumen resmi (Invoice, Kwitansi, Perjanjian Sewa & BAST)
+        $invRes = $this->actingAs($admin)->get(route('bookings.print.document', [$booking, 'invoice']));
+        $invRes->assertOk();
+        $this->assertSame('INV/ELH/202611/BAST', $invRes->viewData('page')['props']['serialNumber']);
+
+        $kwtRes = $this->actingAs($owner)->get(route('bookings.print.document', [$booking, 'receipt']));
+        $kwtRes->assertOk();
+        $this->assertSame('KWT/ELH/202611/BAST', $kwtRes->viewData('page')['props']['serialNumber']);
+
+        $spkRes = $this->actingAs($marketingA)->get(route('bookings.print.document', [$booking, 'agreement']));
+        $spkRes->assertOk();
+        $this->assertSame('SPK/ELH/202611/BAST', $spkRes->viewData('page')['props']['serialNumber']);
+
+        // Marketing B (bukan pemilik) & Customer ditolak mengakses dokumen cetak
+        $this->actingAs($marketingB)->get(route('bookings.print.document', [$booking, 'invoice']))->assertForbidden();
+        $this->actingAs($customer)->get(route('bookings.print.document', [$booking, 'invoice']))->assertForbidden();
+    }
+
+    public function test_operational_database_indexes_are_present(): void
+    {
+        $this->assertTrue(Schema::hasIndex('users', ['role']));
+        $this->assertTrue(Schema::hasIndex('cars', ['category']));
+        $this->assertTrue(Schema::hasIndex('cars', ['status']));
+        $this->assertTrue(Schema::hasIndex('bookings', ['start_date']));
+        $this->assertTrue(Schema::hasIndex('bookings', ['end_date']));
+        $this->assertTrue(Schema::hasIndex('bookings', ['status']));
+        $this->assertTrue(Schema::hasIndex('bookings', ['payment_status']));
+        $this->assertTrue(Schema::hasIndex('bookings', ['car_id', 'status', 'start_date', 'end_date']));
+    }
+
+    public function test_pagination_metadata_and_slicing_work_across_web_and_api_endpoints(): void
+    {
+        $this->get(route('home'));
+        $car = Car::query()->where('status', 'available')->firstOrFail();
+
+        $owner = User::factory()->create(['role' => 'owner', 'name' => 'Owner Pagination']);
+        $admin = User::factory()->create(['role' => 'admin', 'name' => 'Admin Pagination']);
+
+        for ($i = 1; $i <= 7; $i++) {
+            User::factory()->create([
+                'role' => 'marketing',
+                'name' => sprintf('Staf Marketing %02d', $i),
+            ]);
+
+            Booking::query()->create([
+                'booking_code' => sprintf('ELH-202611-P%03d', $i),
+                'user_id' => $admin->id,
+                'car_id' => $car->id,
+                'customer_name' => "Penyewa Halaman {$i}",
+                'customer_phone' => '081234567890',
+                'customer_address' => 'Jl. Otista Subang',
+                'start_date' => '2026-11-20',
+                'end_date' => '2026-11-21',
+                'total_days' => 1,
+                'with_driver' => false,
+                'pickup_location' => 'Pool Subang',
+                'return_location' => 'Pool Subang',
+                'car_price_per_day' => 300000,
+                'driver_fee_total' => 0,
+                'total_price' => 300000,
+                'status' => 'pending',
+                'payment_status' => 'unpaid',
+                'payment_method' => 'transfer_bank',
+            ]);
+        }
+
+        // 1. Paginasi /bookings (per_page=5, page=2 => 2 item)
+        $bookingsRes = $this->actingAs($admin)->get(route('bookings.index', ['per_page' => 5, 'page' => 2]));
+        $bookingsRes->assertOk();
+        $bookingsProps = $bookingsRes->viewData('page')['props'];
+        $this->assertCount(2, $bookingsProps['bookings']);
+        $this->assertSame(2, $bookingsProps['pagination']['current_page']);
+        $this->assertSame(2, $bookingsProps['pagination']['last_page']);
+        $this->assertSame(7, $bookingsProps['pagination']['total']);
+
+        // 2. Paginasi /fleet (15+ mobil, per_page=6, page=2 => 6 item)
+        $fleetRes = $this->actingAs($admin)->get(route('fleet.index', ['per_page' => 6, 'page' => 2]));
+        $fleetRes->assertOk();
+        $fleetProps = $fleetRes->viewData('page')['props'];
+        $this->assertCount(6, $fleetProps['cars']);
+        $this->assertSame(2, $fleetProps['pagination']['current_page']);
+        $this->assertGreaterThanOrEqual(3, $fleetProps['pagination']['last_page']);
+
+        // 3. Paginasi /users (total staf termasuk seeder >= 9, per_page=5, page=2)
+        $totalStaff = User::query()->whereIn('role', ['owner', 'admin', 'marketing'])->count();
+        $expectedPageTwoUsers = min(5, max(0, $totalStaff - 5));
+        $usersRes = $this->actingAs($owner)->get(route('users.index', ['per_page' => 5, 'page' => 2]));
+        $usersRes->assertOk();
+        $usersProps = $usersRes->viewData('page')['props'];
+        $this->assertCount($expectedPageTwoUsers, $usersProps['users']);
+        $this->assertSame(2, $usersProps['pagination']['current_page']);
+        $this->assertSame($totalStaff, $usersProps['pagination']['total']);
+
+        // 4. Paginasi REST API /api/v1/cars
+        $apiCarsRes = $this->getJson('/api/v1/cars?per_page=5&page=2');
+        $apiCarsRes->assertOk()
+            ->assertJsonPath('status', 'success')
+            ->assertJsonPath('count', 5)
+            ->assertJsonPath('pagination.current_page', 2)
+            ->assertJsonPath('pagination.per_page', 5);
+    }
+
+    public function test_role_middleware_and_policies_enforce_strict_authorization_boundaries(): void
+    {
+        $this->get(route('home'));
+        $car = Car::query()->where('status', 'available')->firstOrFail();
+
+        $owner = User::factory()->create(['role' => 'owner']);
+        $admin = User::factory()->create(['role' => 'admin']);
+        $marketingA = User::factory()->create(['role' => 'marketing']);
+        $marketingB = User::factory()->create(['role' => 'marketing']);
+        $customer = User::factory()->create(['role' => 'customer']);
+
+        $bookingOwnedByA = Booking::query()->create([
+            'booking_code' => 'ELH-202611-POL1',
+            'user_id' => $marketingA->id,
+            'car_id' => $car->id,
+            'customer_name' => 'Pelanggan Policy',
+            'customer_phone' => '081299991111',
+            'customer_address' => 'Subang Kota',
+            'start_date' => '2026-11-22',
+            'end_date' => '2026-11-23',
+            'total_days' => 1,
+            'with_driver' => false,
+            'pickup_location' => 'Kantor Elha',
+            'return_location' => 'Kantor Elha',
+            'car_price_per_day' => 350000,
+            'driver_fee_total' => 0,
+            'total_price' => 350000,
+            'status' => 'waiting_admin',
+            'payment_status' => 'dp',
+            'payment_method' => 'transfer_bank',
+        ]);
+
+        // Verifikasi Laravel Gate / Policies secara langsung
+        $this->assertTrue(Gate::forUser($admin)->allows('create', Car::class));
+        $this->assertFalse(Gate::forUser($owner)->allows('create', Car::class));
+        $this->assertFalse(Gate::forUser($marketingA)->allows('update', $car));
+        $this->assertFalse(Gate::forUser($customer)->allows('viewAny', Booking::class));
+
+        $this->assertTrue(Gate::forUser($marketingA)->allows('view', $bookingOwnedByA));
+        $this->assertFalse(Gate::forUser($marketingB)->allows('view', $bookingOwnedByA));
+        $this->assertTrue(Gate::forUser($admin)->allows('confirm', $bookingOwnedByA));
+        $this->assertFalse(Gate::forUser($marketingA)->allows('confirm', $bookingOwnedByA));
+        $this->assertFalse(Gate::forUser($owner)->allows('delete', $bookingOwnedByA));
+
+        // Verifikasi route middleware memblokir akses ilegal sebelum masuk ke logika controller
+        $this->actingAs($customer)->get(route('android.guide'))->assertForbidden();
+        $this->actingAs($marketingA)->get(route('android.guide'))->assertForbidden();
+        $this->actingAs($admin)->get(route('android.guide'))->assertOk();
+        $this->actingAs($owner)->get(route('android.guide'))->assertOk();
+
+        $this->actingAs($marketingA)->delete(route('bookings.destroy', $bookingOwnedByA))->assertForbidden();
+        $this->actingAs($owner)->post(route('fleet.store'), [])->assertForbidden();
+    }
+
+    public function test_owner_csv_export_supports_structured_excel_and_financial_templates(): void
+    {
+        $this->get(route('home'));
+        $car = Car::query()->where('status', 'available')->firstOrFail();
+
+        $owner = User::factory()->create(['role' => 'owner', 'name' => 'Pak Direktur']);
+        $marketing = User::factory()->create(['role' => 'marketing', 'name' => 'Rina Marketing']);
+
+        // 1. Transaksi aktif dengan DP, NIK 16 digit, catatan multi-baris, & potensi formula injection
+        Booking::query()->create([
+            'booking_code' => 'ELH-CSV-001',
+            'user_id' => $marketing->id,
+            'car_id' => $car->id,
+            'customer_name' => '=cmd|test',
+            'customer_phone' => '081234567890',
+            'customer_address' => "Jl. Otista No. 1\nSubang Kota",
+            'customer_ktp_number' => '3213011505900001',
+            'customer_sim_number' => '900513210099',
+            'customer_kk_number' => '3213010101150002',
+            'start_date' => '2026-11-10',
+            'end_date' => '2026-11-12',
+            'pickup_time' => '08:00',
+            'return_time' => '10:00',
+            'total_days' => 2,
+            'with_driver' => true,
+            'pickup_location' => 'Pool Subang',
+            'return_location' => 'Pool Subang',
+            'car_price_per_day' => 400000,
+            'driver_fee_total' => 300000,
+            'overtime_fee' => 80000,
+            'penalty_fee' => 20000,
+            'total_price' => 1200000,
+            'dp_amount' => 450000,
+            'paid_amount' => 450000,
+            'security_deposit' => 500000,
+            'deposit_status' => 'held',
+            'initial_odometer' => 12500,
+            'final_odometer' => 12850,
+            'status' => 'confirmed',
+            'payment_status' => 'dp',
+            'payment_method' => 'transfer_bank',
+            'marketing_notes' => "Catatan 1\nCatatan 2",
+        ]);
+
+        // 2. Transaksi dibatalkan (tidak boleh masuk total kas/tagihan aktif)
+        Booking::query()->create([
+            'booking_code' => 'ELH-CSV-CANCEL',
+            'user_id' => $marketing->id,
+            'car_id' => $car->id,
+            'customer_name' => 'Batal Sewa',
+            'customer_phone' => '081399998888',
+            'customer_address' => 'Pagaden Subang',
+            'start_date' => '2026-11-14',
+            'end_date' => '2026-11-15',
+            'total_days' => 1,
+            'with_driver' => false,
+            'pickup_location' => 'Pool Subang',
+            'return_location' => 'Pool Subang',
+            'car_price_per_day' => 400000,
+            'driver_fee_total' => 0,
+            'total_price' => 400000,
+            'status' => 'cancelled',
+            'payment_status' => 'refunded',
+            'payment_method' => 'qris',
+        ]);
+
+        // A. Template Lengkap + Format Excel (default)
+        $excelRes = $this->actingAs($owner)->get(route('reports.monthly.export', [
+            'month' => '11',
+            'year' => '2026',
+            'template' => 'detailed',
+            'format' => 'excel',
+        ]));
+        $excelRes->assertOk();
+        $excelCsv = $excelRes->streamedContent();
+
+        $this->assertStringStartsWith("\xEF\xBB\xBFsep=;\r\n", $excelCsv);
+        $this->assertStringContainsString('ELHA RENT CAR SUBANG', $excelCsv);
+        $this->assertStringContainsString('RINGKASAN EKSEKUTIF PERIODE', $excelCsv);
+        $this->assertStringContainsString('November 2026', $excelCsv);
+        $this->assertStringContainsString('Laporan Lengkap (Operasional & Keuangan)', $excelCsv);
+        $this->assertStringContainsString('0812-3456-7890', $excelCsv);
+        $this->assertStringContainsString('3213 0115 0590 0001', $excelCsv);
+        $this->assertStringContainsString("'=cmd|test", $excelCsv);
+        $this->assertStringContainsString('Jl. Otista No. 1 | Subang Kota', $excelCsv);
+        $this->assertStringContainsString('Catatan 1 | Catatan 2', $excelCsv);
+        $this->assertStringContainsString('Terkonfirmasi', $excelCsv);
+        $this->assertStringContainsString('Sudah DP', $excelCsv);
+        $this->assertStringContainsString('Transfer Bank', $excelCsv);
+        $this->assertStringContainsString('TOTAL (NON-BATAL)', $excelCsv);
+        // Sisa tagihan = 1.200.000 - 450.000 = 750.000
+        $this->assertStringContainsString(';1200000;450000;750000;', $excelCsv);
+
+        // B. Template Ringkasan Keuangan + Format Standard CSV (Google Sheets)
+        $financialRes = $this->actingAs($owner)->get(route('reports.monthly.export', [
+            'month' => '2026-11',
+            'template' => 'financial',
+            'format' => 'standard',
+        ]));
+        $financialRes->assertOk();
+        $financialCsv = $financialRes->streamedContent();
+
+        $this->assertStringStartsWith("\xEF\xBB\xBF", $financialCsv);
+        $this->assertStringNotContainsString('sep=;', $financialCsv);
+        $this->assertStringContainsString('Ringkasan Keuangan (Akuntansi)', $financialCsv);
+        $this->assertStringContainsString('"Subtotal Unit (Rp)","Biaya Sopir (Rp)","Overtime & Denda (Rp)","Total Tagihan (Rp)","Kas Masuk (Rp)","Sisa Tagihan (Rp)"', $financialCsv);
+        $this->assertStringNotContainsString('NIK KTP', $financialCsv);
+        $this->assertStringContainsString(',ELH-CSV-001,', $financialCsv);
     }
 }

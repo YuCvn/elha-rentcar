@@ -2,10 +2,11 @@
 
 namespace App\Models;
 
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Support\Carbon;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 /**
  * @property int $id
@@ -25,8 +26,9 @@ use Illuminate\Support\Carbon;
  * @property array<int, string>|null $features
  * @property float $rating
  * @property int $total_trips
- * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
+ * @property \Illuminate\Support\Carbon|null $created_at
+ * @property \Illuminate\Support\Carbon|null $updated_at
+ * @property \Illuminate\Support\Carbon|null $deleted_at
  */
 #[Fillable([
     'name',
@@ -48,6 +50,8 @@ use Illuminate\Support\Carbon;
 ])]
 class Car extends Model
 {
+    use SoftDeletes;
+
     /**
      * @return array<string, string>
      */
@@ -70,5 +74,92 @@ class Car extends Model
     public function bookings(): HasMany
     {
         return $this->hasMany(Booking::class);
+    }
+
+    /**
+     * Memeriksa apakah unit mobil ini memiliki jadwal sewa aktif yang bentrok
+     * pada rentang tanggal [$startDate, $endDate] dengan mempertimbangkan jam ambil/kembali
+     * (jeda persiapan unit 2 jam antar penyewa) serta masa berlaku hold pesanan pending (2 jam).
+     */
+    public function hasScheduleConflict(
+        string $startDate,
+        string $endDate,
+        ?int $ignoreBookingId = null,
+        ?string $pickupTime = null,
+        ?string $returnTime = null,
+    ): bool {
+        $windowStart = Carbon::parse($startDate)->subDay()->toDateString();
+        $windowEnd = Carbon::parse($endDate)->addDay()->toDateString();
+        $pendingHoldCutoff = now()->subHours(2);
+
+        $query = $this->bookings()
+            ->where(function ($statusQuery) use ($pendingHoldCutoff): void {
+                $statusQuery->whereIn('status', ['waiting_admin', 'confirmed', 'ongoing'])
+                    ->orWhere(function ($pendingQuery) use ($pendingHoldCutoff): void {
+                        $pendingQuery->where('status', 'pending')
+                            ->where('created_at', '>=', $pendingHoldCutoff);
+                    });
+            })
+            ->whereDate('start_date', '<=', $windowEnd)
+            ->whereDate('end_date', '>=', $windowStart);
+
+        if ($ignoreBookingId !== null) {
+            $query->where('id', '!=', $ignoreBookingId);
+        }
+
+        $candidates = $query->get([
+            'id',
+            'start_date',
+            'end_date',
+            'pickup_time',
+            'return_time',
+        ]);
+
+        if ($candidates->isEmpty()) {
+            return false;
+        }
+
+        [$reqStart, $reqEnd] = self::resolveScheduleWindow($startDate, $endDate, $pickupTime, $returnTime);
+        $reqBufferedEnd = $reqEnd->copy()->addMinutes(120);
+
+        foreach ($candidates as $existing) {
+            [$existingStart, $existingEnd] = self::resolveScheduleWindow(
+                $existing->start_date->toDateString(),
+                $existing->end_date->toDateString(),
+                $existing->pickup_time,
+                $existing->return_time,
+            );
+            $existingBufferedEnd = $existingEnd->copy()->addMinutes(120);
+
+            if ($reqStart->lt($existingBufferedEnd) && $reqBufferedEnd->gt($existingStart)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @return array{0: Carbon, 1: Carbon}
+     */
+    private static function resolveScheduleWindow(
+        string $startDate,
+        string $endDate,
+        ?string $pickupTime,
+        ?string $returnTime,
+    ): array {
+        $pickup = ($pickupTime !== null && preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $pickupTime) === 1)
+            ? $pickupTime
+            : '08:00';
+        $return = ($returnTime !== null && preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $returnTime) === 1)
+            ? $returnTime
+            : '08:00';
+
+        $start = Carbon::parse("{$startDate} {$pickup}");
+        $end = ($startDate === $endDate && $return <= $pickup)
+            ? Carbon::parse("{$endDate} 23:59:59")
+            : Carbon::parse("{$endDate} {$return}");
+
+        return [$start, $end];
     }
 }

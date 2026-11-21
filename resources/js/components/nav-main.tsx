@@ -1,4 +1,4 @@
-import { Link } from '@inertiajs/react';
+import { Link, usePage } from '@inertiajs/react';
 import {
     SidebarGroup,
     SidebarGroupLabel,
@@ -7,10 +7,15 @@ import {
     SidebarMenuItem,
 } from '@/components/ui/sidebar';
 import { useCurrentUrl } from '@/hooks/use-current-url';
+import { getRoleTheme } from '@/lib/role-theme';
 import type { NavItem } from '@/types';
 
 export function NavMain({ items }: { items: NavItem[] }) {
     const { isCurrentUrl } = useCurrentUrl();
+    const { auth } = usePage<{
+        auth?: { user?: { role?: string } | null };
+    }>().props;
+    const theme = getRoleTheme(auth?.user?.role);
 
     return (
         <SidebarGroup className="px-2 py-0">
@@ -21,6 +26,7 @@ export function NavMain({ items }: { items: NavItem[] }) {
                         <SidebarMenuButton
                             asChild
                             isActive={isCurrentUrl(item.href)}
+                            className={theme.sidebarActive}
                             tooltip={{ children: item.title }}
                         >
                             <Link href={item.href}>

@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use Illuminate\Http\Request;
+use Inertia\Inertia;
 use Inertia\Middleware;
 
 class HandleInertiaRequests extends Middleware
@@ -46,5 +47,18 @@ class HandleInertiaRequests extends Middleware
             ],
             'sidebarOpen' => ! $request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
         ];
+    }
+
+    /**
+     * Bridge Laravel session ->with('toast', [...]) into Inertia v3 flash data
+     * so router.on('flash') always receives toast notifications from all controllers.
+     */
+    protected function reflash(Request $request): void
+    {
+        if ($request->hasSession() && $request->session()->has('toast')) {
+            Inertia::flash('toast', $request->session()->get('toast'));
+        }
+
+        parent::reflash($request);
     }
 }

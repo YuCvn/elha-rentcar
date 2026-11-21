@@ -1,23 +1,32 @@
 import { router } from '@inertiajs/react';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import type { FlashToast } from '@/types/ui';
 
 export function useFlashToast(): void {
-    useEffect(() => {
-        const removeFlashListener = router.on('flash', (event) => {
-            const flash = (
-                event.detail as unknown as {
-                    flash?: { toast?: FlashToast };
-                }
-            )?.flash;
-            const data = flash?.toast;
+    const lastShownRef = useRef<{ signature: string; time: number }>({
+        signature: '',
+        time: 0,
+    });
 
-            if (!data) {
+    useEffect(() => {
+        const showToast = (data?: FlashToast | null) => {
+            if (!data || !data.message) {
                 return;
             }
 
-            const duration = 1500;
+            const now = Date.now();
+            const signature = `${data.type}:${data.message}`;
+            if (
+                lastShownRef.current.signature === signature &&
+                now - lastShownRef.current.time < 500
+            ) {
+                return;
+            }
+
+            lastShownRef.current = { signature, time: now };
+
+            const duration = 2000;
             if (data.type === 'error') {
                 toast.error(data.message, { duration });
             } else if (data.type === 'success') {
@@ -27,24 +36,55 @@ export function useFlashToast(): void {
             } else {
                 toast.info(data.message, { duration });
             }
+        };
+
+        const removeFlashListener = router.on('flash', (event) => {
+            const flash = (
+                event.detail as unknown as {
+                    flash?: { toast?: FlashToast };
+                }
+            )?.flash;
+            showToast(flash?.toast);
         });
 
-        // Intercept HTTP exceptions (403, 422, etc.) to prevent full-screen white error modal
+        const removeSuccessListener = router.on('success', (event) => {
+            const pageProps = (
+                event.detail as unknown as {
+                    page?: { props?: { flash?: { toast?: FlashToast } } };
+                }
+            )?.page?.props;
+            showToast(pageProps?.flash?.toast);
+        });
+
+        // Intercept HTTP exceptions (403, 422, etc.) and surface specific backend error messages
         const removeHttpExceptionListener = router.on(
             'httpException',
             (event) => {
                 const response = event.detail.response;
+                const serverMessage = (
+                    response?.data as { message?: unknown } | undefined
+                )?.message;
+                const cleanMessage =
+                    typeof serverMessage === 'string' &&
+                    serverMessage.trim() !== ''
+                        ? serverMessage.trim()
+                        : null;
+
                 if (response?.status === 403) {
                     toast.error(
-                        'Owner tidak bisa merubah ini. Akses Anda adalah Read-Only.',
-                        { duration: 1500 },
+                        cleanMessage ??
+                            'Akses Anda hanya untuk melihat data ini.',
+                        {
+                            duration: 2500,
+                        },
                     );
                     return false;
                 }
                 if (response?.status === 422) {
                     toast.error(
-                        'Tindakan tidak dapat diproses karena tidak memenuhi ketentuan.',
-                        { duration: 2000 },
+                        cleanMessage ??
+                            'Tindakan tidak dapat diproses karena tidak memenuhi ketentuan.',
+                        { duration: 3000 },
                     );
                     return false;
                 }
@@ -53,6 +93,7 @@ export function useFlashToast(): void {
 
         return () => {
             removeFlashListener();
+            removeSuccessListener();
             removeHttpExceptionListener();
         };
     }, []);

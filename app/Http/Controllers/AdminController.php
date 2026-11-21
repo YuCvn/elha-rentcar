@@ -2,12 +2,18 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\Rental\SaveBastRequest;
+use App\Http\Requests\Rental\SaveCarRequest;
+use App\Http\Requests\Rental\StoreInternalBookingRequest;
 use App\Models\Booking;
 use App\Models\Car;
 use App\Models\User;
-use Carbon\Carbon;
+use App\Services\BookingService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
@@ -15,76 +21,72 @@ use Inertia\Response;
 
 class AdminController extends Controller
 {
+    public function __construct(
+        private readonly BookingService $bookingService,
+    ) {}
+
     /**
-     * Dashboard Operasional Admin:
-     * - Antrean Konfirmasi Pesanan yang telah diverifikasi Marketing (status: waiting_admin)
-     * - Status Kesiapan Armada (Siap Pakai, Sedang Disewa, Servis)
-     * - Jadwal Serah Terima dan Pengembalian Mobil
+     * Save BAST handover/return inspection photos to private local disk and remove stale files.
      */
-    public function dashboard(Request $request): Response
+    private function savePrivateBastPhoto(?UploadedFile $file, string $prefix, ?string $oldPath = null): ?string
     {
-        $cars = Car::query()->orderBy('name')->get();
-        $bookings = Booking::query()
-            ->with(['car', 'user'])
-            ->latest()
-            ->get();
+        if ($file === null) {
+            return null;
+        }
 
-        $waitingAdminBookings = $bookings
-            ->where('status', 'waiting_admin')
-            ->values();
+        if ($oldPath !== null) {
+            Booking::deleteStoredDocumentFile($oldPath);
+        }
 
-        $pendingLeads = $bookings
-            ->where('status', 'pending')
-            ->values();
+        $detectedExt = strtolower((string) $file->extension());
+        $allowedExtensions = ['jpg', 'jpeg', 'png', 'webp', 'pdf'];
+        $ext = in_array($detectedExt, $allowedExtensions, true) ? $detectedExt : 'jpg';
+        $filename = $prefix.'_'.now()->format('YmdHis').'_'.Str::random(10).'.'.$ext;
 
-        $totalCars = max(1, $cars->count());
-        $rentedCars = $cars->where('status', 'rented')->count();
+        Storage::disk('local')->putFileAs('bookings', $file, $filename);
 
-        return Inertia::render('dashboard', [
-            'userRole' => 'admin',
-            'stats' => [
-                'total_cars' => $cars->count(),
-                'available_cars' => $cars->where('status', 'available')->count(),
-                'rented_cars' => $rentedCars,
-                'maintenance_cars' => $cars->where('status', 'maintenance')->count(),
-                'total_bookings' => $bookings->count(),
-                'active_bookings' => $bookings->whereIn('status', ['pending', 'waiting_admin', 'confirmed', 'ongoing'])->count(),
-                'waiting_admin_count' => $waitingAdminBookings->count(),
-                'new_leads_count' => $pendingLeads->count(),
-                'paid_revenue' => (int) $bookings->where('payment_status', 'paid')->where('status', '!=', 'cancelled')->sum('total_price'),
-                'dp_revenue' => (int) $bookings->where('payment_status', 'dp')->where('status', '!=', 'cancelled')->sum(fn (Booking $b) => (int) ($b->total_price * 0.5)),
-                'potential_revenue' => (int) $bookings->where('status', '!=', 'cancelled')->sum('total_price'),
-                'driver_revenue' => (int) $bookings->where('status', '!=', 'cancelled')->where('with_driver', true)->sum('driver_fee_total'),
-                'car_only_revenue' => max(0, (int) $bookings->where('status', '!=', 'cancelled')->sum('total_price') - (int) $bookings->where('status', '!=', 'cancelled')->where('with_driver', true)->sum('driver_fee_total')),
-                'utilization_rate' => round(($rentedCars / $totalCars) * 100, 1),
-            ],
-            'recentBookings' => $bookings->take(15)->values(),
-            'pendingLeads' => $pendingLeads,
-            'waitingAdminBookings' => $waitingAdminBookings,
-            'topCars' => Car::query()->withCount('bookings')->orderByDesc('total_trips')->take(5)->get(),
-            'cars' => $cars,
-        ]);
+        return 'bookings/'.$filename;
     }
 
     /**
-     * Admin memeriksa kelengkapan KTP, SIM, KK, serta bukti bayar dari Marketing,
-     * lalu menyetujui pesanan (status: confirmed).
+     * Parse comma-separated vehicle features string into a clean array.
+     *
+     * @param  array<int, string>  $fallback
+     * @return array<int, string>
      */
-    public function confirmBooking(Request $request, Booking $booking): RedirectResponse
+    private function parseCarFeatures(?string $featuresText, array $fallback): array
     {
-        /** @var User $user */
-        $user = $request->user();
-
-        if ($user->isOwner()) {
-            abort(403, 'Owner hanya memiliki akses melihat transaksi (Read-Only).');
+        if ($featuresText !== null && trim($featuresText) !== '') {
+            $parsed = array_values(array_filter(array_map('trim', explode(',', $featuresText))));
+            if (count($parsed) > 0) {
+                return $parsed;
+            }
         }
 
-        if (! $user->isAdmin()) {
-            abort(403, 'Hanya Admin yang dapat mengonfirmasi pesanan.');
-        }
+        return $fallback;
+    }
+
+    /**
+     * Admin approves verified booking documents and payment to mark booking as confirmed.
+     */
+    public function confirmBooking(Booking $booking): RedirectResponse
+    {
+        Gate::authorize('confirm', $booking);
 
         if ($booking->checkIsLocked()) {
             abort(403, 'Transaksi ini sudah dikonfirmasi Admin dan lunas, tidak dapat diubah lagi.');
+        }
+
+        if ($booking->status !== 'waiting_admin') {
+            abort(422, 'Hanya pesanan berstatus Menunggu Konfirmasi Admin (waiting_admin) yang dapat dikonfirmasi.');
+        }
+
+        if (empty($booking->customer_ktp_number) || empty($booking->customer_sim_number) || empty($booking->customer_kk_number)) {
+            abort(422, 'Kelengkapan nomor identitas (NIK KTP, Nomor SIM A, dan Nomor KK) wajib diverifikasi Marketing terlebih dahulu.');
+        }
+
+        if (! in_array($booking->payment_status, ['dp', 'paid'], true)) {
+            abort(422, 'Pesanan harus berstatus pembayaran DP atau Lunas sebelum dikonfirmasi.');
         }
 
         $booking->update([
@@ -99,21 +101,11 @@ class AdminController extends Controller
     }
 
     /**
-     * Admin mengelola status operasional pesanan: ongoing, completed, atau cancelled.
-     * Aturan: Jika transaksi sudah dikonfirmasi admin dan sudah lunas, transaksi terkunci dan tidak dapat diubah lagi.
+     * Admin manages operational transitions (`ongoing`, `completed`, `cancelled`) and payment status.
      */
     public function updateBookingStatus(Request $request, Booking $booking): RedirectResponse
     {
-        /** @var User $user */
-        $user = $request->user();
-
-        if ($user->isOwner()) {
-            abort(403, 'Owner hanya memiliki akses melihat transaksi (Read-Only).');
-        }
-
-        if (! $user->isAdmin()) {
-            abort(403, 'Hanya Admin yang memiliki izin untuk mengubah status operasional.');
-        }
+        Gate::authorize('updateStatus', $booking);
 
         if (in_array($request->input('status'), ['pending', 'waiting_admin'], true)) {
             abort(422, 'Admin tidak dapat mengembalikan status ke Pesanan Baru atau Menunggu Konfirmasi Admin.');
@@ -122,20 +114,29 @@ class AdminController extends Controller
         /** @var array{status?: string|null, payment_status?: string|null} $validated */
         $validated = $request->validate([
             'status' => ['nullable', 'string', Rule::in(['ongoing', 'completed', 'cancelled'])],
-            'payment_status' => ['nullable', 'string', Rule::in(['unpaid', 'dp', 'paid'])],
+            'payment_status' => ['nullable', 'string', Rule::in(['unpaid', 'dp', 'paid', 'refunded'])],
         ]);
 
         $newStatus = $validated['status'] ?? $booking->status;
         $targetPaymentStatus = $validated['payment_status'] ?? $booking->payment_status;
 
-        // Aturan Kritis: Ketika baru DP / Belum Bayar, mobil TIDAK BISA dijalankan. Harus lunas dulu.
         if ($newStatus === 'ongoing' && $targetPaymentStatus !== 'paid') {
             abort(422, 'Mobil tidak dapat dijalankan / diserahterimakan karena belum Lunas (status pembayaran masih DP / Belum Bayar). Pembayaran harus dilunasi terlebih dahulu sebelum serah terima unit.');
         }
 
-        // Pengecekan Kunci: Jika sudah dikonfirmasi dan berstatus lunas
+        if (! empty($validated['status']) && $newStatus === 'ongoing' && ! in_array($booking->status, ['confirmed', 'ongoing'], true)) {
+            abort(422, 'Unit mobil hanya dapat dijalankan (ongoing) setelah pesanan berstatus Terkonfirmasi Admin (confirmed).');
+        }
+
+        if (! empty($validated['status']) && $newStatus === 'completed' && $booking->status !== 'ongoing') {
+            abort(422, 'Pesanan hanya dapat diselesaikan (completed) setelah unit melewati tahap serah terima jalan (ongoing).');
+        }
+
+        if ($targetPaymentStatus === 'refunded' && $newStatus !== 'cancelled') {
+            abort(422, 'Status pembayaran Refund hanya berlaku untuk pesanan yang dibatalkan (cancelled).');
+        }
+
         if ($booking->checkIsLocked()) {
-            // Admin tidak boleh membatalkan atau mengubah status bayar transaksi yang sudah lunas
             if (isset($validated['payment_status']) && $validated['payment_status'] !== 'paid') {
                 abort(403, 'Transaksi ini sudah lunas dan dikonfirmasi, status pembayaran tidak dapat diubah.');
             }
@@ -153,11 +154,12 @@ class AdminController extends Controller
         $updateData = [];
 
         if (! empty($validated['status'])) {
+            $previousStatus = $booking->status;
             $updateData['status'] = $newStatus;
 
             if ($newStatus === 'ongoing' && $car !== null) {
                 $car->update(['status' => 'rented']);
-            } elseif ($newStatus === 'completed' && $car !== null) {
+            } elseif ($newStatus === 'completed' && $previousStatus === 'ongoing' && $car !== null) {
                 $car->update([
                     'status' => 'available',
                     'total_trips' => $car->total_trips + 1,
@@ -169,9 +171,14 @@ class AdminController extends Controller
 
         if (! empty($validated['payment_status'])) {
             $updateData['payment_status'] = $validated['payment_status'];
+            if ($validated['payment_status'] === 'paid') {
+                $updateData['paid_amount'] = $booking->total_price;
+            } elseif ($validated['payment_status'] === 'refunded' || $validated['payment_status'] === 'unpaid') {
+                $updateData['paid_amount'] = 0;
+            }
         }
 
-        if (! empty($updateData)) {
+        if ($updateData !== []) {
             $booking->update($updateData);
         }
 
@@ -182,131 +189,191 @@ class AdminController extends Controller
     }
 
     /**
-     * Admin membuat pesanan manual langsung dari sistem internal.
+     * Save BAST handover/return checklist, deposit, penalties, and optional status transition.
      */
-    public function storeBooking(Request $request): RedirectResponse
+    public function saveBast(SaveBastRequest $request, Booking $booking): RedirectResponse
     {
-        /** @var User $user */
-        $user = $request->user();
-
-        if ($user->isOwner()) {
-            abort(403, 'Owner hanya memiliki hak akses melihat transaksi (Read-Only).');
-        }
-
-        if (! $user->isAdmin() && ! $user->isMarketing()) {
-            abort(403, 'Hanya Admin atau Marketing yang dapat membuat pesanan manual.');
-        }
-
-        if ($request->has('customer_phone')) {
-            $cleanPhone = preg_replace('/[\s\-]/', '', (string) $request->input('customer_phone'));
-            $request->merge(['customer_phone' => $cleanPhone]);
-        }
-        if ($request->has('customer_identity_number') && $request->input('customer_identity_number') !== null) {
-            $cleanKtp = preg_replace('/\D/', '', (string) $request->input('customer_identity_number'));
-            $request->merge(['customer_identity_number' => $cleanKtp]);
+        if (in_array($booking->status, ['cancelled', 'completed'], true)) {
+            abort(422, 'Checklist BAST tidak dapat diubah pada pesanan yang sudah selesai (completed) atau dibatalkan (cancelled).');
         }
 
         /** @var array{
-         *   car_id: int,
-         *   customer_name: string,
-         *   customer_phone: string,
-         *   customer_email?: string|null,
-         *   customer_address?: string|null,
-         *   customer_identity_number?: string|null,
-         *   start_date: string,
-         *   end_date: string,
-         *   with_driver?: bool,
-         *   pickup_location?: string|null,
-         *   return_location?: string|null,
-         *   payment_method?: string|null,
-         *   notes?: string|null
+         *   initial_odometer?: int|null,
+         *   final_odometer?: int|null,
+         *   initial_fuel_level?: string|null,
+         *   final_fuel_level?: string|null,
+         *   security_deposit?: int|null,
+         *   deposit_status?: string|null,
+         *   penalty_fee?: int|null,
+         *   penalty_paid?: bool|null,
+         *   overtime_hours?: int|null,
+         *   handover_notes?: string|null,
+         *   damage_notes?: string|null,
+         *   target_status?: string|null
          * } $validated
          */
-        $validated = $request->validate([
-            'car_id' => ['required', 'integer', 'exists:cars,id'],
-            'customer_name' => ['required', 'string', 'min:3', 'max:120'],
-            'customer_phone' => ['required', 'string', 'regex:/^(?:\+62|62|0)8[0-9]{8,12}$/'],
-            'customer_email' => ['nullable', 'email', 'max:120'],
-            'customer_address' => ['nullable', 'string', 'min:5', 'max:500'],
-            'customer_identity_number' => ['nullable', 'string', 'regex:/^[0-9]{16}$/'],
-            'start_date' => ['required', 'date'],
-            'end_date' => ['required', 'date', 'after_or_equal:start_date'],
-            'with_driver' => ['nullable', 'boolean'],
-            'pickup_location' => ['nullable', 'string', 'max:200'],
-            'return_location' => ['nullable', 'string', 'max:200'],
-            'payment_method' => ['nullable', 'string', Rule::in(['qris', 'transfer_bank', 'ewallet', 'cash'])],
-            'notes' => ['nullable', 'string', 'max:500'],
-        ], [
-            'customer_name.min' => 'Nama lengkap minimal 3 karakter.',
-            'customer_phone.regex' => 'Nomor WhatsApp tidak valid. Gunakan nomor Indonesia diawali 08 atau +628 (10-14 digit angka).',
-            'customer_identity_number.regex' => 'Nomor Identitas NIK KTP harus tepat 16 digit angka.',
-            'customer_address.min' => 'Alamat lengkap domisili minimal 5 karakter.',
+        $validated = $request->validated();
+
+        $initialOdo = array_key_exists('initial_odometer', $validated) && $validated['initial_odometer'] !== null
+            ? (int) $validated['initial_odometer']
+            : $booking->initial_odometer;
+
+        $finalOdo = array_key_exists('final_odometer', $validated) && $validated['final_odometer'] !== null
+            ? (int) $validated['final_odometer']
+            : $booking->final_odometer;
+
+        $targetStatus = $validated['target_status'] ?? null;
+
+        if ($targetStatus === 'ongoing') {
+            if (! in_array($booking->status, ['confirmed', 'ongoing'], true)) {
+                abort(422, 'Serah terima unit (ongoing) hanya dapat dilakukan setelah pesanan berstatus Terkonfirmasi Admin.');
+            }
+            if ($booking->payment_status !== 'paid') {
+                abort(422, 'Unit tidak dapat diserahterimakan sebelum pembayaran Lunas.');
+            }
+        }
+
+        if ($targetStatus === 'completed' && $booking->status !== 'ongoing') {
+            abort(422, 'Pengembalian unit (completed) hanya dapat dilakukan pada pesanan yang sedang berjalan (ongoing).');
+        }
+
+        $overtimeHours = isset($validated['overtime_hours']) ? (int) $validated['overtime_hours'] : 0;
+        $computedOvertimePenalty = $overtimeHours > 0
+            ? $overtimeHours * (int) round($booking->car_price_per_day * 0.10)
+            : 0;
+
+        $penaltyFee = array_key_exists('penalty_fee', $validated) && $validated['penalty_fee'] !== null
+            ? (int) $validated['penalty_fee']
+            : ($computedOvertimePenalty > 0 ? $computedOvertimePenalty : (int) $booking->penalty_fee);
+
+        $newTotalPrice = ($booking->car_price_per_day * $booking->total_days)
+            + $booking->driver_fee_total
+            + $booking->overtime_fee
+            + $penaltyFee;
+
+        $handoverPhotoUrl = $this->savePrivateBastPhoto(
+            $request->file('handover_photo'),
+            'bast_out',
+            $booking->handover_photo_url
+        ) ?? $booking->handover_photo_url;
+
+        $returnPhotoUrl = $this->savePrivateBastPhoto(
+            $request->file('return_photo'),
+            'bast_in',
+            $booking->return_photo_url
+        ) ?? $booking->return_photo_url;
+
+        $previousStatus = $booking->status;
+        $nextStatus = $targetStatus ?? $booking->status;
+
+        $existingPaid = $booking->paid_amount > 0
+            ? (int) $booking->paid_amount
+            : ($booking->payment_status === 'paid'
+                ? (int) $booking->total_price
+                : ($booking->payment_status === 'dp' ? $booking->getEffectiveDpAmount() : 0));
+
+        $penaltyPaid = filter_var($validated['penalty_paid'] ?? false, FILTER_VALIDATE_BOOLEAN);
+
+        if ($penaltyPaid) {
+            $nextPaidAmount = $newTotalPrice;
+            $nextPaymentStatus = 'paid';
+        } else {
+            $nextPaidAmount = $existingPaid;
+            $nextPaymentStatus = ($newTotalPrice > $existingPaid && $booking->payment_status === 'paid')
+                ? 'dp'
+                : $booking->payment_status;
+        }
+
+        $booking->update([
+            'initial_odometer' => $initialOdo,
+            'final_odometer' => $finalOdo,
+            'initial_fuel_level' => $validated['initial_fuel_level'] ?? $booking->initial_fuel_level,
+            'final_fuel_level' => $validated['final_fuel_level'] ?? $booking->final_fuel_level,
+            'security_deposit' => array_key_exists('security_deposit', $validated) && $validated['security_deposit'] !== null
+                ? (int) $validated['security_deposit']
+                : (int) $booking->security_deposit,
+            'deposit_status' => $validated['deposit_status'] ?? $booking->deposit_status,
+            'penalty_fee' => $penaltyFee,
+            'total_price' => $newTotalPrice,
+            'paid_amount' => $nextPaidAmount,
+            'payment_status' => $nextPaymentStatus,
+            'handover_photo_url' => $handoverPhotoUrl,
+            'return_photo_url' => $returnPhotoUrl,
+            'handover_notes' => array_key_exists('handover_notes', $validated) ? $validated['handover_notes'] : $booking->handover_notes,
+            'damage_notes' => array_key_exists('damage_notes', $validated) ? $validated['damage_notes'] : $booking->damage_notes,
+            'status' => $nextStatus,
         ]);
 
-        /** @var Car $car */
-        $car = Car::query()->findOrFail((int) $validated['car_id']);
-
-        $startDate = Carbon::parse($validated['start_date'])->startOfDay();
-        $endDate = Carbon::parse($validated['end_date'])->startOfDay();
-        $daysDiff = (int) $startDate->diffInDays($endDate);
-        $totalDays = max(1, $daysDiff);
-
-        $withDriver = (bool) ($validated['with_driver'] ?? false);
-        $driverFeeTotal = $withDriver ? ($car->with_driver_price * $totalDays) : 0;
-        $totalPrice = ($car->price_per_day * $totalDays) + $driverFeeTotal;
-
-        $bookingCode = 'ELH-'.now()->format('Ym').'-'.strtoupper(Str::random(4));
-
-        $booking = Booking::query()->create([
-            'booking_code' => $bookingCode,
-            'user_id' => $user->id,
-            'car_id' => $car->id,
-            'customer_name' => $validated['customer_name'],
-            'customer_phone' => $validated['customer_phone'],
-            'customer_email' => $validated['customer_email'] ?? null,
-            'customer_address' => $validated['customer_address'] ?? null,
-            'customer_identity_number' => $validated['customer_identity_number'] ?? null,
-            'start_date' => $startDate->toDateString(),
-            'end_date' => $endDate->toDateString(),
-            'total_days' => $totalDays,
-            'with_driver' => $withDriver,
-            'pickup_location' => ! empty($validated['pickup_location']) ? $validated['pickup_location'] : 'Kantor Elha Rent Car Subang',
-            'return_location' => ! empty($validated['return_location']) ? $validated['return_location'] : 'Kantor Elha Rent Car Subang',
-            'car_price_per_day' => $car->price_per_day,
-            'driver_fee_total' => $driverFeeTotal,
-            'total_price' => $totalPrice,
-            'status' => 'pending',
-            'payment_status' => 'unpaid',
-            'payment_method' => $validated['payment_method'] ?? 'transfer_bank',
-            'notes' => $validated['notes'] ?? null,
-        ]);
+        $car = $booking->car;
+        if ($targetStatus === 'ongoing' && $car !== null) {
+            $car->update(['status' => 'rented']);
+        } elseif ($targetStatus === 'completed' && $previousStatus === 'ongoing' && $car !== null) {
+            $car->update([
+                'status' => 'available',
+                'total_trips' => $car->total_trips + 1,
+            ]);
+        }
 
         return back()->with('toast', [
             'type' => 'success',
-            'message' => "Pesanan manual {$booking->booking_code} berhasil dibuat!",
+            'message' => "Checklist BAST untuk pesanan {$booking->booking_code} berhasil disimpan!",
         ]);
     }
 
     /**
-     * Menghapus pesanan.
-     * Aturan: Transaksi yang sudah dikonfirmasi dan lunas tidak dapat dihapus.
+     * Render printable A4 Invoice, Kwitansi, or SPK + BAST document.
      */
-    public function destroyBooking(Request $request, Booking $booking): RedirectResponse
+    public function printDocument(Booking $booking, string $docType): Response
+    {
+        Gate::authorize('viewDocument', $booking);
+
+        $allowedDocs = ['invoice', 'receipt', 'agreement', 'bast'];
+        if (! in_array($docType, $allowedDocs, true)) {
+            abort(404, 'Tipe dokumen cetak tidak ditemukan.');
+        }
+
+        $normalizedType = $docType === 'bast' ? 'agreement' : $docType;
+
+        return Inertia::render('bookings/print-document', [
+            'booking' => $booking->load(['car', 'user']),
+            'docType' => $normalizedType,
+            'serialNumber' => $booking->getSerialNumber($normalizedType),
+            'invoiceNumber' => $booking->getSerialNumber('invoice'),
+            'receiptNumber' => $booking->getSerialNumber('receipt'),
+            'agreementNumber' => $booking->getSerialNumber('agreement'),
+        ]);
+    }
+
+    /**
+     * Create a manual booking from internal Admin or Marketing panel.
+     */
+    public function storeBooking(StoreInternalBookingRequest $request): RedirectResponse
     {
         /** @var User $user */
         $user = $request->user();
 
-        if ($user->isOwner()) {
-            abort(403, 'Owner hanya memiliki hak akses melihat transaksi (Read-Only).');
-        }
+        $booking = $this->bookingService->createBooking(
+            $request->validated(),
+            $user,
+            false,
+            false,
+            'Kantor Elha Rent Car Subang',
+            'transfer_bank',
+            true,
+        );
 
-        if (! $user->isAdmin()) {
-            abort(403, 'Hanya Admin yang memiliki izin menghapus transaksi.');
-        }
+        return back()->with('toast', [
+            'type' => 'success',
+            'message' => "Pesanan {$booking->booking_code} untuk {$booking->customer_name} berhasil dicatat!",
+        ]);
+    }
 
-        if ($booking->checkIsLocked()) {
-            abort(403, 'Transaksi yang sudah dikonfirmasi dan berstatus lunas tidak dapat dihapus.');
-        }
+    /**
+     * Delete a booking when permitted by policy (unconfirmed/unpaid only).
+     */
+    public function destroyBooking(Booking $booking): RedirectResponse
+    {
+        Gate::authorize('delete', $booking);
 
         $code = $booking->booking_code;
         $booking->delete();
@@ -318,39 +385,10 @@ class AdminController extends Controller
     }
 
     /**
-     * Halaman Manajemen Armada Mobil (/fleet).
+     * Add a new vehicle unit to the fleet.
      */
-    public function fleet(Request $request): Response
+    public function storeCar(SaveCarRequest $request): RedirectResponse
     {
-        $cars = Car::query()
-            ->withCount('bookings')
-            ->latest()
-            ->get();
-
-        return Inertia::render('fleet/index', [
-            'userRole' => $request->user()?->role ?? 'admin',
-            'cars' => $cars,
-            'stats' => [
-                'total' => $cars->count(),
-                'available' => $cars->where('status', 'available')->count(),
-                'rented' => $cars->where('status', 'rented')->count(),
-                'maintenance' => $cars->where('status', 'maintenance')->count(),
-            ],
-        ]);
-    }
-
-    /**
-     * Tambah unit mobil baru ke armada. Marketing dilarang.
-     */
-    public function storeCar(Request $request): RedirectResponse
-    {
-        /** @var User $user */
-        $user = $request->user();
-
-        if (! $user->isAdmin() && ! $user->isOwner()) {
-            abort(403, 'Anda tidak memiliki izin untuk menambah armada mobil.');
-        }
-
         /** @var array{
          *   name: string,
          *   brand: string,
@@ -368,30 +406,7 @@ class AdminController extends Controller
          *   features_text?: string|null
          * } $validated
          */
-        $validated = $request->validate([
-            'name' => ['required', 'string', 'max:120'],
-            'brand' => ['required', 'string', 'max:60'],
-            'category' => ['required', 'string', Rule::in(['MPV', 'SUV', 'City Car', 'Sedan', 'Luxury', 'EV'])],
-            'license_plate' => ['required', 'string', 'max:25', 'unique:cars,license_plate'],
-            'year' => ['required', 'integer', 'min:2010', 'max:2030'],
-            'transmission' => ['required', 'string', Rule::in(['Automatic', 'Manual'])],
-            'fuel_type' => ['required', 'string', Rule::in(['Bensin', 'Diesel', 'Hybrid', 'Listrik'])],
-            'seats' => ['required', 'integer', 'min:2', 'max:20'],
-            'price_per_day' => ['required', 'integer', 'min:100000'],
-            'with_driver_price' => ['required', 'integer', 'min:0'],
-            'status' => ['required', 'string', Rule::in(['available', 'rented', 'maintenance'])],
-            'image_url' => ['nullable', 'string', 'max:500'],
-            'description' => ['nullable', 'string', 'max:1000'],
-            'features_text' => ['nullable', 'string', 'max:500'],
-        ]);
-
-        $features = ['AC Dingin', 'Bluetooth Audio', 'Sensor Parkir'];
-        if (! empty($validated['features_text'])) {
-            $parsed = array_values(array_filter(array_map('trim', explode(',', $validated['features_text']))));
-            if (count($parsed) > 0) {
-                $features = $parsed;
-            }
-        }
+        $validated = $request->validated();
 
         Car::query()->create([
             'name' => $validated['name'],
@@ -409,7 +424,7 @@ class AdminController extends Controller
                 ? $validated['image_url']
                 : 'https://www.elha.co.id/img/listmobil/mobil-avanza-all-new-cvt.jpeg',
             'description' => $validated['description'] ?? 'Armada terawat resmi Elha Subang siap jalan dalam & luar kota.',
-            'features' => $features,
+            'features' => $this->parseCarFeatures($validated['features_text'] ?? null, ['AC Dingin', 'Bluetooth Audio', 'Sensor Parkir']),
             'rating' => 5.0,
             'total_trips' => 0,
         ]);
@@ -421,17 +436,10 @@ class AdminController extends Controller
     }
 
     /**
-     * Edit data mobil di armada. Marketing dilarang.
+     * Update fleet vehicle attributes.
      */
-    public function updateCar(Request $request, Car $car): RedirectResponse
+    public function updateCar(SaveCarRequest $request, Car $car): RedirectResponse
     {
-        /** @var User $user */
-        $user = $request->user();
-
-        if (! $user->isAdmin() && ! $user->isOwner()) {
-            abort(403, 'Anda tidak memiliki izin untuk mengedit armada mobil.');
-        }
-
         /** @var array{
          *   name: string,
          *   brand: string,
@@ -449,30 +457,7 @@ class AdminController extends Controller
          *   features_text?: string|null
          * } $validated
          */
-        $validated = $request->validate([
-            'name' => ['required', 'string', 'max:120'],
-            'brand' => ['required', 'string', 'max:60'],
-            'category' => ['required', 'string', Rule::in(['MPV', 'SUV', 'City Car', 'Sedan', 'Luxury', 'EV'])],
-            'license_plate' => ['required', 'string', 'max:25', Rule::unique('cars', 'license_plate')->ignore($car->id)],
-            'year' => ['required', 'integer', 'min:2010', 'max:2030'],
-            'transmission' => ['required', 'string', Rule::in(['Automatic', 'Manual'])],
-            'fuel_type' => ['required', 'string', Rule::in(['Bensin', 'Diesel', 'Hybrid', 'Listrik'])],
-            'seats' => ['required', 'integer', 'min:2', 'max:20'],
-            'price_per_day' => ['required', 'integer', 'min:100000'],
-            'with_driver_price' => ['required', 'integer', 'min:0'],
-            'status' => ['required', 'string', Rule::in(['available', 'rented', 'maintenance'])],
-            'image_url' => ['nullable', 'string', 'max:500'],
-            'description' => ['nullable', 'string', 'max:1000'],
-            'features_text' => ['nullable', 'string', 'max:500'],
-        ]);
-
-        $features = $car->features ?? ['AC Dingin', 'Bluetooth Audio'];
-        if (isset($validated['features_text']) && trim($validated['features_text']) !== '') {
-            $parsed = array_values(array_filter(array_map('trim', explode(',', $validated['features_text']))));
-            if (count($parsed) > 0) {
-                $features = $parsed;
-            }
-        }
+        $validated = $request->validated();
 
         $car->update([
             'name' => $validated['name'],
@@ -488,7 +473,7 @@ class AdminController extends Controller
             'status' => $validated['status'],
             'image_url' => ! empty($validated['image_url']) ? $validated['image_url'] : $car->image_url,
             'description' => $validated['description'] ?? $car->description,
-            'features' => $features,
+            'features' => $this->parseCarFeatures($validated['features_text'] ?? null, $car->features ?? ['AC Dingin', 'Bluetooth Audio']),
         ]);
 
         return back()->with('toast', [
@@ -498,16 +483,11 @@ class AdminController extends Controller
     }
 
     /**
-     * Ubah status ketersediaan mobil secara cepat (available, rented, maintenance). Marketing dilarang.
+     * Quickly update vehicle readiness status (`available`, `rented`, `maintenance`).
      */
     public function updateCarStatus(Request $request, Car $car): RedirectResponse
     {
-        /** @var User $user */
-        $user = $request->user();
-
-        if (! $user->isAdmin() && ! $user->isOwner()) {
-            abort(403, 'Anda tidak memiliki izin untuk mengubah status armada mobil.');
-        }
+        Gate::authorize('updateStatus', $car);
 
         /** @var array{status: string} $validated */
         $validated = $request->validate([
@@ -523,16 +503,11 @@ class AdminController extends Controller
     }
 
     /**
-     * Hapus mobil dari sistem. Marketing dilarang.
+     * Soft-delete a vehicle from active fleet while preserving booking history.
      */
-    public function destroyCar(Request $request, Car $car): RedirectResponse
+    public function destroyCar(Car $car): RedirectResponse
     {
-        /** @var User $user */
-        $user = $request->user();
-
-        if (! $user->isAdmin() && ! $user->isOwner()) {
-            abort(403, 'Anda tidak memiliki izin untuk menghapus armada mobil.');
-        }
+        Gate::authorize('delete', $car);
 
         $name = $car->name;
         $car->delete();
@@ -544,10 +519,17 @@ class AdminController extends Controller
     }
 
     /**
-     * Panduan Integrasi Android & Mobile API v1.
+     * Android & Mobile API v1 integration guide (Admin & Owner only).
      */
-    public function androidGuide(): Response
+    public function androidGuide(Request $request): Response
     {
+        /** @var User|null $user */
+        $user = $request->user();
+
+        if ($user === null || (! $user->isAdmin() && ! $user->isOwner())) {
+            abort(403, 'Hanya Admin dan Owner yang memiliki izin mengakses panduan integrasi sistem.');
+        }
+
         return Inertia::render('android-guide', [
             'apiEndpoints' => [
                 [

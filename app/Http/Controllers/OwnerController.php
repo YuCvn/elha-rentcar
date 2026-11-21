@@ -3,8 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\Booking;
-use App\Models\Car;
 use App\Models\User;
+use App\Services\RentalMetricsService;
+use App\Services\Reports\MonthlyBookingCsvTemplate;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -17,6 +18,11 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class OwnerController extends Controller
 {
+    public function __construct(
+        private readonly RentalMetricsService $metrics,
+        private readonly MonthlyBookingCsvTemplate $csvTemplate,
+    ) {}
+
     /**
      * Memastikan hanya Owner yang dapat mengakses fitur ini.
      */
@@ -31,91 +37,27 @@ class OwnerController extends Controller
     }
 
     /**
-     * Dashboard Eksekutif Owner:
-     * - Finansial Lengkap (Pendapatan Lunas, Uang Muka DP, Potensi Nilai Transaksi)
-     * - Performa Armada Paling Laris & Utilisasi
-     * - Pintasan Download Rekap Bulanan & Kelola Staf
-     */
-    public function dashboard(Request $request): Response
-    {
-        $this->ensureIsOwner($request);
-
-        $cars = Car::query()->orderBy('name')->get();
-        $bookings = Booking::query()
-            ->with(['car', 'user'])
-            ->latest()
-            ->get();
-
-        $paidRevenue = (int) $bookings
-            ->where('payment_status', 'paid')
-            ->where('status', '!=', 'cancelled')
-            ->sum('total_price');
-
-        $dpRevenue = (int) $bookings
-            ->where('payment_status', 'dp')
-            ->where('status', '!=', 'cancelled')
-            ->sum(fn (Booking $b) => (int) ($b->total_price * 0.5));
-
-        $potentialRevenue = (int) $bookings
-            ->where('status', '!=', 'cancelled')
-            ->sum('total_price');
-
-        $driverRevenue = (int) $bookings
-            ->where('status', '!=', 'cancelled')
-            ->where('with_driver', true)
-            ->sum('driver_fee_total');
-
-        $totalCars = max(1, $cars->count());
-        $rentedCars = $cars->where('status', 'rented')->count();
-
-        return Inertia::render('dashboard', [
-            'userRole' => 'owner',
-            'stats' => [
-                'total_cars' => $cars->count(),
-                'available_cars' => $cars->where('status', 'available')->count(),
-                'rented_cars' => $rentedCars,
-                'maintenance_cars' => $cars->where('status', 'maintenance')->count(),
-                'total_bookings' => $bookings->count(),
-                'active_bookings' => $bookings->whereIn('status', ['pending', 'waiting_admin', 'confirmed', 'ongoing'])->count(),
-                'waiting_admin_count' => $bookings->where('status', 'waiting_admin')->count(),
-                'new_leads_count' => $bookings->where('status', 'pending')->count(),
-                'paid_revenue' => $paidRevenue,
-                'dp_revenue' => $dpRevenue,
-                'potential_revenue' => $potentialRevenue,
-                'driver_revenue' => $driverRevenue,
-                'car_only_revenue' => max(0, $potentialRevenue - $driverRevenue),
-                'utilization_rate' => round(($rentedCars / $totalCars) * 100, 1),
-            ],
-            'recentBookings' => $bookings->take(15)->values(),
-            'pendingLeads' => $bookings->where('status', 'pending')->values(),
-            'waitingAdminBookings' => $bookings->where('status', 'waiting_admin')->values(),
-            'topCars' => Car::query()->withCount('bookings')->orderByDesc('total_trips')->take(5)->get(),
-            'cars' => $cars,
-        ]);
-    }
-
-    /**
      * Halaman Khusus Owner: Manajemen Akun Staf (/users).
-     * Melihat semua akun Admin dan Marketing.
+     * Melihat semua akun Owner, Admin, dan Marketing secara terpaginasi.
      */
     public function users(Request $request): Response
     {
         $this->ensureIsOwner($request);
 
-        $users = User::query()
+        $perPage = max(5, min(50, (int) $request->integer('per_page', 20)));
+
+        $paginator = User::query()
+            ->whereIn('role', ['owner', 'admin', 'marketing'])
             ->withCount('bookings')
             ->orderByRaw("CASE role WHEN 'owner' THEN 1 WHEN 'admin' THEN 2 WHEN 'marketing' THEN 3 ELSE 4 END")
             ->orderBy('name')
-            ->get();
+            ->paginate($perPage)
+            ->withQueryString();
 
         return Inertia::render('users/index', [
-            'users' => $users,
-            'stats' => [
-                'total' => $users->count(),
-                'owner' => $users->where('role', 'owner')->count(),
-                'admin' => $users->where('role', 'admin')->count(),
-                'marketing' => $users->where('role', 'marketing')->count(),
-            ],
+            'users' => $paginator->items(),
+            'pagination' => $this->metrics->formatPagination($paginator),
+            'stats' => $this->metrics->getUserRoleCounts(),
         ]);
     }
 
@@ -148,8 +90,8 @@ class OwnerController extends Controller
             'phone' => $validated['phone'] ?? null,
             'role' => $validated['role'],
             'password' => Hash::make($validated['password']),
-            'email_verified_at' => now(),
         ]);
+        $user->markEmailAsVerified();
 
         $roleLabel = $user->role === 'marketing' ? 'Marketing' : 'Admin';
 
@@ -161,15 +103,30 @@ class OwnerController extends Controller
 
     /**
      * Owner mengubah peran akun staf (Admin <-> Marketing).
+     * Melarang Owner menurunkan role akunnya sendiri (Self-Demotion).
      */
     public function updateUserRole(Request $request, User $user): RedirectResponse
     {
         $this->ensureIsOwner($request);
 
+        /** @var User $currentUser */
+        $currentUser = $request->user();
+
         /** @var array{role: string} $validated */
         $validated = $request->validate([
             'role' => ['required', 'string', Rule::in(['admin', 'marketing', 'owner'])],
         ]);
+
+        if ($user->id === $currentUser->id && $validated['role'] !== 'owner') {
+            abort(403, 'Anda tidak dapat menurunkan peran (role) akun Owner Anda sendiri.');
+        }
+
+        if ($user->isOwner() && $validated['role'] !== 'owner') {
+            $ownerCount = User::query()->where('role', 'owner')->count();
+            if ($ownerCount <= 1) {
+                abort(403, 'Sistem harus memiliki minimal satu akun Owner aktif.');
+            }
+        }
 
         $user->update(['role' => $validated['role']]);
 
@@ -190,10 +147,7 @@ class OwnerController extends Controller
         $currentUser = $request->user();
 
         if ($user->id === $currentUser->id) {
-            return back()->with('toast', [
-                'type' => 'error',
-                'message' => 'Anda tidak dapat menghapus akun Anda sendiri.',
-            ]);
+            abort(403, 'Anda tidak dapat menghapus akun Anda sendiri.');
         }
 
         $name = $user->name;
@@ -206,20 +160,7 @@ class OwnerController extends Controller
     }
 
     /**
-     * Mencegah CSV/Excel Formula Injection pada kolom teks input pengguna.
-     */
-    private function sanitizeCsvCell(string|int|float|null $value): string
-    {
-        $text = (string) ($value ?? '');
-        if ($text !== '' && in_array($text[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
-            return "'".$text;
-        }
-
-        return $text;
-    }
-
-    /**
-     * Owner mendownload file rekap transaksi bulanan (.csv / Excel-ready).
+     * Owner mendownload file rekap transaksi bulanan (.csv / Excel-ready) menggunakan template terstruktur.
      */
     public function exportMonthlyReport(Request $request): StreamedResponse
     {
@@ -227,8 +168,13 @@ class OwnerController extends Controller
 
         $month = (string) $request->query('month', now()->format('Y-m'));
         $year = (string) $request->query('year', now()->format('Y'));
+        $template = (string) $request->query('template', 'detailed');
+        $format = (string) $request->query('format', 'excel');
 
-        $query = Booking::query()->with(['car', 'user'])->latest();
+        $resolvedTemplate = in_array($template, ['detailed', 'financial'], true) ? $template : 'detailed';
+        $resolvedFormat = in_array($format, ['excel', 'standard'], true) ? $format : 'excel';
+
+        $query = Booking::query()->with(['car', 'user'])->orderByDesc('created_at')->orderByDesc('id');
 
         if ($month !== 'all' && preg_match('/^\d{4}-\d{2}$/', $month)) {
             $carbonMonth = Carbon::createFromFormat('Y-m', $month);
@@ -237,118 +183,45 @@ class OwnerController extends Controller
                     $carbonMonth->startOfMonth()->toDateString(),
                     $carbonMonth->copy()->endOfMonth()->toDateString(),
                 ]);
+                $periodLabel = MonthlyBookingCsvTemplate::indonesianMonthName($carbonMonth->month).' '.$carbonMonth->year;
+            } else {
+                $periodLabel = "Bulan {$month}";
             }
-            $periodLabel = "Bulan {$month}";
-            $filename = "rekap-transaksi-elha-{$month}.csv";
+            $fileSuffix = $month;
         } elseif ($month !== 'all' && ctype_digit($month) && (int) $month >= 1 && (int) $month <= 12) {
             $resolvedYear = ctype_digit($year) ? (int) $year : (int) now()->format('Y');
-            $carbonMonth = Carbon::createFromDate($resolvedYear, (int) $month, 1);
+            $monthInt = (int) $month;
+            $carbonMonth = Carbon::createFromDate($resolvedYear, $monthInt, 1);
             $query->whereBetween('start_date', [
                 $carbonMonth->copy()->startOfMonth()->toDateString(),
                 $carbonMonth->copy()->endOfMonth()->toDateString(),
             ]);
-            $ym = sprintf('%04d-%02d', $resolvedYear, (int) $month);
-            $periodLabel = "Bulan {$ym}";
-            $filename = "rekap-transaksi-elha-{$ym}.csv";
+            $periodLabel = MonthlyBookingCsvTemplate::indonesianMonthName($monthInt)." {$resolvedYear}";
+            $fileSuffix = sprintf('%04d-%02d', $resolvedYear, $monthInt);
         } elseif ($year !== 'all' && ctype_digit($year)) {
             $query->whereYear('start_date', (int) $year);
             $periodLabel = "Tahun {$year}";
-            $filename = "rekap-transaksi-elha-{$year}.csv";
+            $fileSuffix = $year;
         } else {
-            $periodLabel = 'Seluruh Transaksi';
-            $filename = 'rekap-transaksi-elha-all.csv';
+            $periodLabel = 'Seluruh Periode';
+            $fileSuffix = 'semua';
         }
 
-        $bookings = $query->get();
+        $filePrefix = $resolvedTemplate === 'financial'
+            ? 'ringkasan-keuangan-elha'
+            : 'rekap-lengkap-elha';
+        $filename = "{$filePrefix}-{$fileSuffix}.csv";
 
-        return response()->streamDownload(function () use ($bookings, $periodLabel) {
-            $handle = fopen('php://output', 'w');
-            if ($handle === false) {
-                return;
-            }
+        /** @var User|null $currentUser */
+        $currentUser = $request->user();
 
-            // BOM UTF-8 agar kompatibel saat dibuka di Microsoft Excel
-            fwrite($handle, "\xEF\xBB\xBF");
-
-            fputcsv($handle, ['LAPORAN REKAP TRANSAKSI SEWA MOBIL - ELHA RENT CAR SUBANG']);
-            fputcsv($handle, ['Periode Laporan', $periodLabel]);
-            fputcsv($handle, ['Waktu Unduh', now()->format('d/m/Y H:i:s')]);
-            fputcsv($handle, []);
-
-            fputcsv($handle, [
-                'No',
-                'Kode Booking',
-                'Waktu Pemesanan',
-                'Nama Penyewa',
-                'WhatsApp',
-                'Alamat',
-                'NIK KTP',
-                'Nomor SIM A',
-                'Nomor KK',
-                'Mobil Disewa',
-                'Plat Nomor',
-                'Tgl Mulai',
-                'Tgl Selesai',
-                'Durasi (Hari)',
-                'Layanan Sopir',
-                'Lokasi Penjemputan',
-                'Metode Bayar',
-                'Status Bayar',
-                'Status Pesanan',
-                'Total Biaya (Rp)',
-                'Catatan Marketing / Admin',
-            ]);
-
-            $no = 1;
-            $totalPaid = 0;
-            $totalDp = 0;
-            $totalAll = 0;
-
-            foreach ($bookings as $b) {
-                if ($b->status !== 'cancelled') {
-                    $totalAll += $b->total_price;
-                    if ($b->payment_status === 'paid') {
-                        $totalPaid += $b->total_price;
-                    } elseif ($b->payment_status === 'dp') {
-                        $totalDp += (int) ($b->total_price * 0.5);
-                    }
-                }
-
-                fputcsv($handle, [
-                    $no++,
-                    $b->booking_code,
-                    $b->created_at ? $b->created_at->format('Y-m-d H:i') : '-',
-                    $this->sanitizeCsvCell($b->customer_name),
-                    $this->sanitizeCsvCell($b->customer_phone),
-                    $this->sanitizeCsvCell($b->customer_address ?? '-'),
-                    $this->sanitizeCsvCell($b->customer_ktp_number ?? $b->customer_identity_number ?? '-'),
-                    $this->sanitizeCsvCell($b->customer_sim_number ?? '-'),
-                    $this->sanitizeCsvCell($b->customer_kk_number ?? '-'),
-                    $this->sanitizeCsvCell($b->car ? $b->car->name : '-'),
-                    $this->sanitizeCsvCell($b->car ? $b->car->license_plate : '-'),
-                    $b->start_date->format('Y-m-d'),
-                    $b->end_date->format('Y-m-d'),
-                    $b->total_days,
-                    $b->with_driver ? 'Dengan Sopir' : 'Lepas Kunci',
-                    $this->sanitizeCsvCell($b->pickup_location),
-                    strtoupper($b->payment_method),
-                    strtoupper($b->payment_status),
-                    strtoupper($b->status),
-                    $b->total_price,
-                    $this->sanitizeCsvCell($b->marketing_notes ?? $b->notes ?? '-'),
-                ]);
-            }
-
-            fputcsv($handle, []);
-            fputcsv($handle, ['RINGKASAN KEUANGAN PERIODE', $periodLabel]);
-            fputcsv($handle, ['Total Jumlah Pesanan', $bookings->count()]);
-            fputcsv($handle, ['Total Kas Masuk Lunas (Rp)', $totalPaid]);
-            fputcsv($handle, ['Total Kas Masuk DP 50% (Rp)', $totalDp]);
-            fputcsv($handle, ['Total Nilai Transaksi Aktif (Rp)', $totalAll]);
-
-            fclose($handle);
-        }, $filename, [
-            'Content-Type' => 'text/csv; charset=UTF-8',
-        ]);
+        return $this->csvTemplate->stream(
+            $query,
+            $periodLabel,
+            $filename,
+            $resolvedTemplate,
+            $resolvedFormat,
+            $currentUser?->name,
+        );
     }
 }

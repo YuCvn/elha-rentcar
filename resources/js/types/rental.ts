@@ -45,6 +45,28 @@ export interface Car {
     updated_at?: string;
 }
 
+export interface CarGroup {
+    key: string;
+    name: string;
+    brand: string;
+    category: string;
+    year: number;
+    transmission: string;
+    seats: number;
+    fuel_type: string;
+    price_per_day: number;
+    with_driver_price: number;
+    image_url: string | null;
+    description: string | null;
+    features: string[];
+    units: Car[];
+    availableUnits: Car[];
+    rentedUnits: Car[];
+    maintenanceUnits: Car[];
+    isAvailable: boolean;
+    totalTrips: number;
+}
+
 export interface Booking {
     id: number;
     booking_code: string;
@@ -64,13 +86,29 @@ export interface Booking {
     payment_proof_url: string | null;
     start_date: string;
     end_date: string;
+    pickup_time?: string;
+    return_time?: string;
     total_days: number;
     with_driver: boolean;
     pickup_location: string;
     return_location: string;
     car_price_per_day: number;
     driver_fee_total: number;
+    overtime_fee?: number;
+    penalty_fee?: number;
     total_price: number;
+    dp_amount?: number | null;
+    paid_amount?: number;
+    security_deposit?: number;
+    deposit_status?: 'none' | 'held' | 'returned' | 'forfeited';
+    initial_odometer?: number | null;
+    final_odometer?: number | null;
+    initial_fuel_level?: string | null;
+    final_fuel_level?: string | null;
+    handover_photo_url?: string | null;
+    return_photo_url?: string | null;
+    handover_notes?: string | null;
+    damage_notes?: string | null;
     status: BookingStatus;
     payment_status: PaymentStatus;
     payment_method: string;
@@ -111,4 +149,15 @@ export interface UserItem {
     identity_number: string | null;
     created_at: string;
     bookings_count?: number;
+}
+
+export interface PaginationMeta {
+    current_page: number;
+    last_page: number;
+    per_page: number;
+    total: number;
+    from: number | null;
+    to: number | null;
+    prev_page_url: string | null;
+    next_page_url: string | null;
 }

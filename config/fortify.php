@@ -167,9 +167,8 @@ return [
     */
 
     'features' => [
-        /* @chisel-registration */
-        Features::registration(),
-        /* @end-chisel-registration */
+        // Registrasi mandiri dinonaktifkan: akun staf dibuat oleh Owner di /users, pelanggan memesan langsung sebagai Guest di /
+        // Features::registration(),
         Features::resetPasswords(),
         /* @chisel-email-verification */
         Features::emailVerification(),

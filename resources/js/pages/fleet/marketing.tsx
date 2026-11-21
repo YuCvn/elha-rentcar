@@ -12,17 +12,25 @@ import { useMemo, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { PaginationBar } from '@/components/ui/pagination-bar';
 import { formatRupiah } from '@/lib/rental-utils';
-import type { Car } from '@/types/rental';
+import { getRoleTheme } from '@/lib/role-theme';
+import type { Car, PaginationMeta } from '@/types/rental';
 
 interface MarketingFleetProps {
     cars: Car[];
+    pagination?: PaginationMeta;
     stats: {
         total_ready: number;
     };
 }
 
-export default function MarketingFleet({ cars, stats }: MarketingFleetProps) {
+export default function MarketingFleet({
+    cars,
+    pagination,
+    stats,
+}: MarketingFleetProps) {
+    const theme = getRoleTheme('marketing');
     const [search, setSearch] = useState('');
     const [categoryFilter, setCategoryFilter] = useState<string>('all');
 
@@ -47,40 +55,29 @@ export default function MarketingFleet({ cars, stats }: MarketingFleetProps) {
 
     return (
         <>
-            <Head title="Katalog Armada Tersedia - Khusus Marketing" />
+            <Head title="Katalog Kendaraan Tersedia" />
 
             <div className="flex flex-1 flex-col gap-6 p-4 md:p-6">
-                {/* Header Banner Khusus Marketing */}
-                <div className="flex flex-col justify-between gap-4 rounded-2xl border border-emerald-500/30 bg-gradient-to-r from-emerald-500/10 via-teal-500/5 to-transparent p-5 shadow-xs sm:flex-row sm:items-center">
+                <div
+                    className={`flex flex-col justify-between gap-4 rounded-2xl border p-5 shadow-xs sm:flex-row sm:items-center ${theme.headerCard}`}
+                >
                     <div>
-                        <div className="mb-1.5 flex items-center gap-2">
-                            <Badge className="bg-emerald-600 text-white">
-                                KATALOG KHUSUS MARKETING
-                            </Badge>
-                            <Badge
-                                variant="outline"
-                                className="border-emerald-500/40 text-emerald-700 dark:text-emerald-300"
-                            >
-                                Mode Khusus Penawaran (Tersedia Saja)
-                            </Badge>
-                        </div>
                         <h1 className="text-2xl font-bold tracking-tight">
-                            Armada Mobil Tersedia (Siap Disewa)
+                            Katalog Kendaraan Tersedia
                         </h1>
                         <p className="mt-1 text-sm text-muted-foreground">
-                            Daftar kendaraan resmi Elha Rent Car yang saat ini
-                            berstatus <strong>Tersedia (Ready)</strong> di pool
-                            Subang untuk Anda tawarkan langsung ke calon
-                            pembeli.
+                            Daftar unit kendaraan yang siap disewa saat ini.
                         </p>
                     </div>
 
                     <div className="flex items-center gap-3">
-                        <div className="rounded-xl border border-emerald-500/40 bg-card p-3 text-right shadow-xs">
+                        <div className="rounded-xl border border-orange-500/40 bg-card p-3 text-right shadow-xs">
                             <span className="block text-xs text-muted-foreground">
-                                Total Unit Siap Jalan
+                                Unit Tersedia
                             </span>
-                            <span className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">
+                            <span
+                                className={`text-2xl font-extrabold ${theme.accentText}`}
+                            >
                                 {stats.total_ready} Unit
                             </span>
                         </div>
@@ -115,7 +112,7 @@ export default function MarketingFleet({ cars, stats }: MarketingFleetProps) {
                                 onClick={() => setCategoryFilter(cat)}
                                 className={`text-xs capitalize ${
                                     categoryFilter === cat
-                                        ? 'bg-emerald-600 text-white hover:bg-emerald-500'
+                                        ? theme.activeTab
                                         : ''
                                 }`}
                             >
@@ -142,7 +139,7 @@ export default function MarketingFleet({ cars, stats }: MarketingFleetProps) {
                         {filteredCars.map((car) => (
                             <div
                                 key={car.id}
-                                className="flex flex-col overflow-hidden rounded-2xl border border-border bg-card transition-all hover:border-emerald-500/50 hover:shadow-md"
+                                className={`flex flex-col overflow-hidden rounded-2xl border border-border bg-card transition-all hover:shadow-md ${theme.cardHoverBorder}`}
                             >
                                 {/* Foto Mobil & Badge Status */}
                                 <div className="relative h-44 w-full overflow-hidden bg-muted">
@@ -158,7 +155,7 @@ export default function MarketingFleet({ cars, stats }: MarketingFleetProps) {
                                     <div className="absolute top-3 left-3">
                                         <Badge className="bg-emerald-600 text-white shadow-xs">
                                             <CheckCircle2 className="mr-1 size-3" />
-                                            Ready Siap Pakai
+                                            Tersedia
                                         </Badge>
                                     </div>
                                     <div className="absolute top-3 right-3 rounded-md bg-black/70 px-2 py-0.5 font-mono text-[11px] font-bold text-white backdrop-blur-xs">
@@ -208,7 +205,7 @@ export default function MarketingFleet({ cars, stats }: MarketingFleetProps) {
                                                         .map((f, i) => (
                                                             <span
                                                                 key={i}
-                                                                className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-800 dark:text-emerald-300"
+                                                                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${theme.softTag}`}
                                                             >
                                                                 {f}
                                                             </span>
@@ -224,7 +221,9 @@ export default function MarketingFleet({ cars, stats }: MarketingFleetProps) {
                                                 <span className="block text-[10px] text-muted-foreground">
                                                     Lepas Kunci
                                                 </span>
-                                                <span className="text-base font-extrabold text-blue-600 dark:text-blue-400">
+                                                <span
+                                                    className={`text-base font-extrabold ${theme.accentText}`}
+                                                >
                                                     {formatRupiah(
                                                         car.price_per_day,
                                                     )}
@@ -237,7 +236,9 @@ export default function MarketingFleet({ cars, stats }: MarketingFleetProps) {
                                                 <span className="block text-[10px] text-muted-foreground">
                                                     + Sopir Resmi
                                                 </span>
-                                                <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                                                <span
+                                                    className={`text-xs font-bold ${theme.strongText}`}
+                                                >
                                                     +
                                                     {formatRupiah(
                                                         car.with_driver_price,
@@ -249,16 +250,13 @@ export default function MarketingFleet({ cars, stats }: MarketingFleetProps) {
                                         <Button
                                             asChild
                                             size="sm"
-                                            className="mt-3 w-full gap-1.5 bg-emerald-600 text-white hover:bg-emerald-500"
+                                            className={`mt-3 w-full gap-1.5 ${theme.primaryButton}`}
                                         >
                                             <Link
                                                 href={`/bookings?car_id=${car.id}`}
                                             >
                                                 <CalendarCheck2 className="size-4" />
-                                                <span>
-                                                    Buat Transaksi dengan Mobil
-                                                    Ini
-                                                </span>
+                                                <span>Buat Transaksi</span>
                                             </Link>
                                         </Button>
                                     </div>
@@ -267,6 +265,11 @@ export default function MarketingFleet({ cars, stats }: MarketingFleetProps) {
                         ))}
                     </div>
                 )}
+
+                <PaginationBar
+                    pagination={pagination}
+                    label="unit siap jalan"
+                />
             </div>
         </>
     );

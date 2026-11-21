@@ -12,43 +12,59 @@ use Illuminate\Support\Facades\Route;
 // 1. GUEST CONTROLLER (Calon Pembeli & Pengunjung Publik)
 // =========================================================================
 Route::get('/', [GuestController::class, 'welcome'])->name('home');
-Route::post('/bookings/public', [GuestController::class, 'storeBooking'])->name('public.bookings.store');
+Route::post('/bookings/public', [GuestController::class, 'storeBooking'])->middleware('throttle:15,1')->name('public.bookings.store');
 Route::post('/switch-role', [GuestController::class, 'switchRole'])->name('switch.role');
 
 Route::middleware(['auth', 'verified', PreventAuthenticatedCaching::class])->group(function () {
     // Hub Utama Dashboard & Pesanan (Didelegasikan sesuai Role Pengguna)
-    Route::get('dashboard', [DashboardController::class, 'index'])->name('dashboard');
-    Route::get('bookings', [DashboardController::class, 'bookings'])->name('bookings.index');
+    Route::middleware('role:owner,admin,marketing')->group(function () {
+        Route::get('dashboard', [DashboardController::class, 'index'])->name('dashboard');
+        Route::get('bookings', [DashboardController::class, 'bookings'])->name('bookings.index');
+        Route::get('fleet', [DashboardController::class, 'fleet'])->name('fleet.index');
+        Route::get('bookings/{booking}/documents/{type}', [MarketingController::class, 'showDocument'])->name('bookings.documents.show');
+        Route::get('bookings/{booking}/print/{docType}', [AdminController::class, 'printDocument'])->name('bookings.print.document');
+    });
 
     // =====================================================================
-    // 2. MARKETING CONTROLLER (Verifikasi Dokumen KTP, SIM, KK & Bukti Bayar)
+    // 2. MARKETING & ADMIN WORKFLOW (Verifikasi Dokumen & Input Manual)
     // =====================================================================
-    Route::post('bookings/{booking}/marketing-verify', [MarketingController::class, 'verifyBooking'])->name('bookings.marketing.verify');
+    Route::middleware('role:marketing,admin')->group(function () {
+        Route::post('bookings/{booking}/marketing-verify', [MarketingController::class, 'verifyBooking'])->name('bookings.marketing.verify');
+        Route::post('bookings', [AdminController::class, 'storeBooking'])->name('bookings.store');
+    });
 
     // =====================================================================
-    // 3. ADMIN CONTROLLER (Konfirmasi Pesanan, Armada & Serah Terima Unit)
+    // 3. ADMIN CONTROLLER (Konfirmasi Pesanan, BAST, Status & Armada)
     // =====================================================================
-    Route::patch('bookings/{booking}/admin-confirm', [AdminController::class, 'confirmBooking'])->name('bookings.admin.confirm');
-    Route::patch('bookings/{booking}/status', [AdminController::class, 'updateBookingStatus'])->name('bookings.status');
-    Route::post('bookings', [AdminController::class, 'storeBooking'])->name('bookings.store');
-    Route::delete('bookings/{booking}', [AdminController::class, 'destroyBooking'])->name('bookings.destroy');
+    Route::middleware('role:admin')->group(function () {
+        Route::patch('bookings/{booking}/admin-confirm', [AdminController::class, 'confirmBooking'])->name('bookings.admin.confirm');
+        Route::patch('bookings/{booking}/status', [AdminController::class, 'updateBookingStatus'])->name('bookings.status');
+        Route::post('bookings/{booking}/bast', [AdminController::class, 'saveBast'])->name('bookings.admin.bast');
+        Route::delete('bookings/{booking}', [AdminController::class, 'destroyBooking'])->name('bookings.destroy');
 
-    Route::get('fleet', [DashboardController::class, 'fleet'])->name('fleet.index');
-    Route::post('fleet', [AdminController::class, 'storeCar'])->name('fleet.store');
-    Route::put('fleet/{car}', [AdminController::class, 'updateCar'])->name('fleet.update');
-    Route::patch('fleet/{car}/status', [AdminController::class, 'updateCarStatus'])->name('fleet.status');
-    Route::delete('fleet/{car}', [AdminController::class, 'destroyCar'])->name('fleet.destroy');
+        Route::post('fleet', [AdminController::class, 'storeCar'])->name('fleet.store');
+        Route::put('fleet/{car}', [AdminController::class, 'updateCar'])->name('fleet.update');
+        Route::patch('fleet/{car}/status', [AdminController::class, 'updateCarStatus'])->name('fleet.status');
+        Route::delete('fleet/{car}', [AdminController::class, 'destroyCar'])->name('fleet.destroy');
+        Route::post('fleet/{carId}/restore', [AdminController::class, 'restoreCar'])
+            ->whereNumber('carId')
+            ->name('fleet.restore');
+    });
 
-    Route::get('android-guide', [AdminController::class, 'androidGuide'])->name('android.guide');
+    Route::get('android-guide', [AdminController::class, 'androidGuide'])
+        ->middleware('role:admin,owner')
+        ->name('android.guide');
 
     // =====================================================================
     // 4. OWNER CONTROLLER (Khusus Owner: Kelola Akun & Download Rekap Bulanan)
     // =====================================================================
-    Route::get('users', [OwnerController::class, 'users'])->name('users.index');
-    Route::post('users', [OwnerController::class, 'storeUser'])->name('users.store');
-    Route::patch('users/{user}/role', [OwnerController::class, 'updateUserRole'])->name('users.role');
-    Route::delete('users/{user}', [OwnerController::class, 'destroyUser'])->name('users.destroy');
-    Route::get('reports/monthly-export', [OwnerController::class, 'exportMonthlyReport'])->name('reports.monthly.export');
+    Route::middleware('role:owner')->group(function () {
+        Route::get('users', [OwnerController::class, 'users'])->name('users.index');
+        Route::post('users', [OwnerController::class, 'storeUser'])->name('users.store');
+        Route::patch('users/{user}/role', [OwnerController::class, 'updateUserRole'])->name('users.role');
+        Route::delete('users/{user}', [OwnerController::class, 'destroyUser'])->name('users.destroy');
+        Route::get('reports/monthly-export', [OwnerController::class, 'exportMonthlyReport'])->name('reports.monthly.export');
+    });
 });
 
 require __DIR__.'/settings.php';

@@ -11,6 +11,7 @@ import { AppShell } from '@/components/app-shell';
 import { AppSidebar } from '@/components/app-sidebar';
 import { AppSidebarHeader } from '@/components/app-sidebar-header';
 import { RoleSwitcher } from '@/components/role-switcher';
+import { getRoleTheme } from '@/lib/role-theme';
 import type { AppLayoutProps } from '@/types';
 
 export default function AppSidebarLayout({
@@ -26,6 +27,7 @@ export default function AppSidebarLayout({
     }>();
     const { url } = page;
     const role = page.props.auth?.user?.role ?? 'admin';
+    const theme = getRoleTheme(role);
 
     const mobileBottomLinks = [
         { title: 'Dashboard', href: '/dashboard', icon: LayoutGrid },
@@ -34,7 +36,7 @@ export default function AppSidebarLayout({
         ...(role === 'owner'
             ? [{ title: 'Akun Tim', href: '/users', icon: Users }]
             : []),
-        { title: 'Guest', href: '/', icon: Globe },
+        { title: 'Beranda', href: '/', icon: Globe },
     ];
 
     return (
@@ -42,7 +44,7 @@ export default function AppSidebarLayout({
             <AppSidebar />
             <AppContent
                 variant="sidebar"
-                className="min-w-0 overflow-x-clip pb-20 md:pb-6"
+                className="min-w-0 overflow-x-clip pb-20 md:pb-6 print:pb-0"
             >
                 {/* Workflow Role Switcher Bar */}
                 <RoleSwitcher />
@@ -51,7 +53,7 @@ export default function AppSidebarLayout({
                 {children}
 
                 {/* Mobile Bottom Navigation Bar */}
-                <nav className="fixed inset-x-0 bottom-0 z-50 flex items-center justify-around border-t border-border bg-background/95 px-2 py-2 backdrop-blur md:hidden">
+                <nav className="fixed inset-x-0 bottom-0 z-50 flex items-center justify-around border-t border-border bg-background/95 px-2 py-2 backdrop-blur md:hidden print:hidden">
                     {mobileBottomLinks.map((item) => {
                         const Icon = item.icon;
                         const isActive =
@@ -65,7 +67,7 @@ export default function AppSidebarLayout({
                                 href={item.href}
                                 className={`flex flex-col items-center gap-1 rounded-lg px-3 py-1 text-[11px] font-medium transition-colors ${
                                     isActive
-                                        ? 'text-blue-600 dark:text-blue-400'
+                                        ? theme.mobileNavActive
                                         : 'text-muted-foreground hover:text-foreground'
                                 }`}
                             >

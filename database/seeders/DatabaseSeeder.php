@@ -26,13 +26,15 @@ class DatabaseSeeder extends Seeder
                 'role' => 'admin',
                 'identity_number' => '3213010101950001',
                 'address' => 'Jl. Otista No. 45, Subang, Jawa Barat',
-                'email_verified_at' => now(),
                 'password' => Hash::make('password'),
             ]
         );
+        if (! $admin->hasVerifiedEmail()) {
+            $admin->markEmailAsVerified();
+        }
 
         // Keep test@example.com as an admin alias for test suite compatibility
-        User::query()->updateOrCreate(
+        $testAdmin = User::query()->updateOrCreate(
             ['email' => 'test@example.com'],
             [
                 'name' => 'Admin Elha RentCar',
@@ -40,10 +42,12 @@ class DatabaseSeeder extends Seeder
                 'role' => 'admin',
                 'identity_number' => '3213010101950002',
                 'address' => 'Kantor Pusat Elha Subang',
-                'email_verified_at' => now(),
                 'password' => Hash::make('password'),
             ]
         );
+        if (! $testAdmin->hasVerifiedEmail()) {
+            $testAdmin->markEmailAsVerified();
+        }
 
         // 2. Owner / Pemilik Bisnis
         $owner = User::query()->updateOrCreate(
@@ -54,10 +58,12 @@ class DatabaseSeeder extends Seeder
                 'role' => 'owner',
                 'identity_number' => '3213011005800001',
                 'address' => 'Perum Griya Subang Asri No. 12',
-                'email_verified_at' => now(),
                 'password' => Hash::make('password'),
             ]
         );
+        if (! $owner->hasVerifiedEmail()) {
+            $owner->markEmailAsVerified();
+        }
 
         // 3. Marketing & Sales
         $marketing = User::query()->updateOrCreate(
@@ -68,10 +74,12 @@ class DatabaseSeeder extends Seeder
                 'role' => 'marketing',
                 'identity_number' => '3213012204980003',
                 'address' => 'Jl. Pejuang 45 Subang',
-                'email_verified_at' => now(),
                 'password' => Hash::make('password'),
             ]
         );
+        if (! $marketing->hasVerifiedEmail()) {
+            $marketing->markEmailAsVerified();
+        }
 
         // Referensi armada resmi dari https://www.elha.co.id/pages/rental-mobil-subang/
         $carsData = [

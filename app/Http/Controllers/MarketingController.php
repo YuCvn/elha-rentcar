@@ -2,163 +2,87 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\Rental\VerifyBookingRequest;
 use App\Models\Booking;
 use App\Models\Car;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
-use Illuminate\Validation\Rule;
-use Inertia\Inertia;
-use Inertia\Response;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class MarketingController extends Controller
 {
     /**
-     * Helper penyimpanan file upload (KTP, SIM, KK, Bukti Transfer) ke direktori publik.
+     * Save uploaded sensitive documents (KTP, SIM, KK, payment proof) to private local disk
+     * and delete the previous file when replaced.
      */
-    private function saveUploadedDocument(?UploadedFile $file, string $prefix): ?string
+    private function saveUploadedDocument(?UploadedFile $file, string $prefix, ?string $oldPath = null): ?string
     {
         if ($file === null) {
             return null;
         }
 
-        $uploadDir = public_path('uploads/bookings');
-        if (! File::exists($uploadDir)) {
-            File::makeDirectory($uploadDir, 0755, true);
+        if ($oldPath !== null) {
+            Booking::deleteStoredDocumentFile($oldPath);
         }
 
-        $ext = $file->getClientOriginalExtension() ?: 'jpg';
-        $filename = $prefix.'_'.now()->format('YmdHis').'_'.Str::random(6).'.'.$ext;
-        $file->move($uploadDir, $filename);
+        $detectedExt = strtolower((string) $file->extension());
+        $allowedExtensions = ['jpg', 'jpeg', 'png', 'webp', 'pdf'];
+        $ext = in_array($detectedExt, $allowedExtensions, true) ? $detectedExt : 'jpg';
+        $filename = $prefix.'_'.now()->format('YmdHis').'_'.Str::random(10).'.'.$ext;
 
-        return '/uploads/bookings/'.$filename;
+        Storage::disk('local')->putFileAs('bookings', $file, $filename);
+
+        return 'bookings/'.$filename;
     }
 
     /**
-     * Dashboard Khusus Marketing:
-     * - Hanya melihat notifikasi pesanan baru (pending) dan transaksi miliknya sendiri
-     * - Akun marketing lain tidak dapat melihat transaksi marketing ini
+     * Serve customer identity documents and payment proofs from private storage with policy authorization.
      */
-    public function dashboard(Request $request): Response
+    public function showDocument(Booking $booking, string $type): StreamedResponse
     {
-        /** @var User $user */
-        $user = $request->user();
+        Gate::authorize('viewDocument', $booking);
 
-        // Hanya mobil yang tersedia untuk penawaran marketing
-        $availableCars = Car::query()
-            ->where('status', 'available')
-            ->orderBy('name')
-            ->get();
+        $allowedTypes = ['ktp', 'sim', 'kk', 'payment_proof', 'payment-proof', 'bukti', 'handover_photo', 'handover', 'return_photo', 'return'];
+        if (! in_array($type, $allowedTypes, true)) {
+            abort(404, 'Tipe dokumen tidak valid.');
+        }
 
-        // Pesanan baru dari Calon Pembeli (belum diklaim/ditangani oleh staf manapun atau milik staf ini)
-        $pendingLeads = Booking::query()
-            ->with(['car', 'user'])
-            ->where('status', 'pending')
-            ->where(function ($q) use ($user) {
-                $q->whereNull('user_id')
-                    ->orWhere('user_id', $user->id);
-            })
-            ->latest()
-            ->get();
+        $path = $booking->getDocumentPathByType($type);
+        if ($path === null || trim($path) === '') {
+            abort(404, 'Dokumen belum tersedia pada transaksi ini.');
+        }
 
-        // Laporan marketing ini yang sedang menunggu konfirmasi Admin
-        $waitingAdminBookings = Booking::query()
-            ->with(['car', 'user'])
-            ->where('user_id', $user->id)
-            ->where('status', 'waiting_admin')
-            ->latest()
-            ->get();
+        $normalized = ltrim(trim($path), '/');
 
-        // Riwayat transaksi milik marketing ini yang telah dikonfirmasi / berjalan
-        $confirmedBookings = Booking::query()
-            ->with(['car', 'user'])
-            ->where('user_id', $user->id)
-            ->whereIn('status', ['confirmed', 'ongoing', 'completed'])
-            ->latest()
-            ->get();
+        if (! Storage::disk('local')->exists($normalized)) {
+            abort(404, 'File dokumen tidak ditemukan di penyimpanan privat.');
+        }
 
-        // Seluruh transaksi khusus staf marketing ini saja
-        $myBookings = Booking::query()
-            ->with(['car', 'user'])
-            ->where('user_id', $user->id)
-            ->latest()
-            ->get();
-
-        $dpRevenue = (int) $myBookings
-            ->where('payment_status', 'dp')
-            ->where('status', '!=', 'cancelled')
-            ->sum(fn (Booking $b) => (int) ($b->total_price * 0.5));
-
-        $paidRevenue = (int) $myBookings
-            ->where('payment_status', 'paid')
-            ->where('status', '!=', 'cancelled')
-            ->sum('total_price');
-
-        return Inertia::render('dashboard', [
-            'userRole' => 'marketing',
-            'stats' => [
-                'total_cars' => $availableCars->count(),
-                'available_cars' => $availableCars->count(),
-                'rented_cars' => 0,
-                'maintenance_cars' => 0,
-                'total_bookings' => $myBookings->count(),
-                'active_bookings' => $myBookings->whereIn('status', ['pending', 'waiting_admin', 'confirmed', 'ongoing'])->count(),
-                'waiting_admin_count' => $waitingAdminBookings->count(),
-                'new_leads_count' => $pendingLeads->count(),
-                'paid_revenue' => $paidRevenue,
-                'dp_revenue' => $dpRevenue,
-                'potential_revenue' => (int) $myBookings->where('status', '!=', 'cancelled')->sum('total_price'),
-                'driver_revenue' => (int) $myBookings->where('status', '!=', 'cancelled')->where('with_driver', true)->sum('driver_fee_total'),
-                'car_only_revenue' => max(0, (int) $myBookings->where('status', '!=', 'cancelled')->sum('total_price') - (int) $myBookings->where('status', '!=', 'cancelled')->where('with_driver', true)->sum('driver_fee_total')),
-                'utilization_rate' => 0,
-            ],
-            'recentBookings' => $myBookings->take(15)->values(),
-            'pendingLeads' => $pendingLeads,
-            'waitingAdminBookings' => $waitingAdminBookings,
-            'confirmedBookings' => $confirmedBookings,
-            'topCars' => $availableCars->take(5),
-            'cars' => $availableCars,
-        ]);
+        return Storage::disk('local')->response(
+            $normalized,
+            basename($normalized),
+            [
+                'Cache-Control' => 'private, no-store, no-cache, must-revalidate',
+                'X-Content-Type-Options' => 'nosniff',
+            ]
+        );
     }
 
     /**
-     * Marketing memverifikasi data calon pembeli via WhatsApp,
-     * menginput KTP, SIM, KK, jadwal final, bukti transaksi, dan meneruskannya ke Admin.
-     * Hanya staf marketing yang mengklaim pesanan yang dapat mengubahnya.
+     * Marketing verifies customer identity, uploads documents, sets schedule & DP/paid amount,
+     * and forwards the order to Admin for final confirmation.
      */
-    public function verifyBooking(Request $request, Booking $booking): RedirectResponse
+    public function verifyBooking(VerifyBookingRequest $request, Booking $booking): RedirectResponse
     {
         /** @var User $currentUser */
         $currentUser = $request->user();
-
-        if ($currentUser->isOwner()) {
-            abort(403, 'Owner hanya memiliki akses melihat transaksi (Read-Only).');
-        }
-
-        if (! $currentUser->isMarketing() && ! $currentUser->isAdmin()) {
-            abort(403, 'Hanya Marketing atau Admin yang dapat memverifikasi pesanan.');
-        }
-
-        if ($booking->checkIsLocked()) {
-            abort(403, 'Transaksi ini sudah dikonfirmasi Admin dan lunas, tidak dapat diubah lagi.');
-        }
-
-        if ($booking->user_id !== null && $booking->user_id !== $currentUser->id) {
-            abort(403, 'Pesanan ini sudah ditangani oleh staf marketing lain.');
-        }
-
-        $ktpClean = preg_replace('/\D/', '', (string) $request->input('customer_ktp_number'));
-        $simClean = preg_replace('/\D/', '', (string) $request->input('customer_sim_number'));
-        $kkClean = preg_replace('/\D/', '', (string) $request->input('customer_kk_number'));
-        $request->merge([
-            'customer_ktp_number' => $ktpClean,
-            'customer_sim_number' => $simClean,
-            'customer_kk_number' => $kkClean,
-        ]);
 
         /** @var array{
          *   car_id?: int|null,
@@ -168,157 +92,135 @@ class MarketingController extends Controller
          *   customer_address?: string|null,
          *   start_date: string,
          *   end_date: string,
+         *   pickup_time?: string|null,
+         *   return_time?: string|null,
          *   with_driver?: bool,
          *   pickup_location?: string|null,
          *   return_location?: string|null,
          *   payment_method: string,
          *   payment_status: string,
+         *   dp_amount?: int|null,
          *   marketing_notes?: string|null
          * } $validated
          */
-        $validated = $request->validate([
-            'car_id' => ['nullable', 'integer', 'exists:cars,id'],
-            'customer_ktp_number' => ['required', 'string', 'regex:/^[0-9]{16}$/'],
-            'customer_sim_number' => ['required', 'string', 'regex:/^[0-9]{12,16}$/'],
-            'customer_kk_number' => ['required', 'string', 'regex:/^[0-9]{16}$/'],
-            'customer_address' => ['nullable', 'string', 'min:5', 'max:500'],
-            'start_date' => ['required', 'date'],
-            'end_date' => ['required', 'date', 'after_or_equal:start_date'],
-            'with_driver' => ['nullable', 'boolean'],
-            'pickup_location' => ['nullable', 'string', 'max:200'],
-            'return_location' => ['nullable', 'string', 'max:200'],
-            'payment_method' => ['required', 'string', Rule::in(['qris', 'transfer_bank', 'ewallet', 'cash'])],
-            'payment_status' => ['required', 'string', Rule::in(['dp', 'paid'])],
-            'marketing_notes' => ['nullable', 'string', 'max:1000'],
-            'ktp_photo' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:5120'],
-            'sim_photo' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:5120'],
-            'kk_photo' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:5120'],
-            'payment_proof' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:5120'],
-        ], [
-            'customer_ktp_number.regex' => 'Nomor NIK KTP harus terdiri dari tepat 16 digit angka.',
-            'customer_sim_number.regex' => 'Nomor SIM A harus terdiri dari 12 hingga 16 digit angka.',
-            'customer_kk_number.regex' => 'Nomor Kartu Keluarga (KK) harus terdiri dari tepat 16 digit angka.',
-            'customer_address.min' => 'Alamat lengkap domisili minimal 5 karakter.',
-        ]);
-
-        $targetCarId = ! empty($validated['car_id']) ? (int) $validated['car_id'] : $booking->car_id;
-        /** @var Car $car */
-        $car = Car::query()->findOrFail($targetCarId);
-
-        $carChangeNote = '';
-        if ($targetCarId !== $booking->car_id) {
-            $oldPlate = $booking->car !== null ? $booking->car->license_plate : 'Lama';
-            $carChangeNote = " [Unit dipindah oleh Marketing dari plat {$oldPlate} ke {$car->license_plate}]";
-        }
+        $validated = $request->validated();
 
         $startDate = Carbon::parse($validated['start_date'])->startOfDay();
         $endDate = Carbon::parse($validated['end_date'])->startOfDay();
-        $daysDiff = (int) $startDate->diffInDays($endDate);
-        $totalDays = max(1, $daysDiff);
 
-        $withDriver = (bool) ($validated['with_driver'] ?? $booking->with_driver);
-        $carPricePerDay = $car->price_per_day;
-        $driverRate = $car->with_driver_price;
-        $driverFeeTotal = $withDriver ? ($driverRate * $totalDays) : 0;
-        $totalPrice = ($carPricePerDay * $totalDays) + $driverFeeTotal;
+        DB::transaction(function () use ($request, $booking, $currentUser, $validated, $startDate, $endDate): void {
+            /** @var Booking $lockedBooking */
+            $lockedBooking = Booking::query()
+                ->with('car')
+                ->whereKey($booking->id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        $ktpPhotoUrl = $this->saveUploadedDocument($request->file('ktp_photo'), 'ktp') ?? $booking->ktp_photo_url;
-        $simPhotoUrl = $this->saveUploadedDocument($request->file('sim_photo'), 'sim') ?? $booking->sim_photo_url;
-        $kkPhotoUrl = $this->saveUploadedDocument($request->file('kk_photo'), 'kk') ?? $booking->kk_photo_url;
-        $paymentProofUrl = $this->saveUploadedDocument($request->file('payment_proof'), 'bukti') ?? $booking->payment_proof_url;
+            Gate::authorize('verify', $lockedBooking);
 
-        $booking->update([
-            'user_id' => $currentUser->id,
-            'car_id' => $car->id,
-            'customer_identity_number' => $validated['customer_ktp_number'],
-            'customer_ktp_number' => $validated['customer_ktp_number'],
-            'customer_sim_number' => $validated['customer_sim_number'],
-            'customer_kk_number' => $validated['customer_kk_number'],
-            'customer_address' => ! empty($validated['customer_address']) ? $validated['customer_address'] : $booking->customer_address,
-            'ktp_photo_url' => $ktpPhotoUrl,
-            'sim_photo_url' => $simPhotoUrl,
-            'kk_photo_url' => $kkPhotoUrl,
-            'payment_proof_url' => $paymentProofUrl,
-            'start_date' => $startDate->toDateString(),
-            'end_date' => $endDate->toDateString(),
-            'total_days' => $totalDays,
-            'with_driver' => $withDriver,
-            'pickup_location' => ! empty($validated['pickup_location']) ? $validated['pickup_location'] : $booking->pickup_location,
-            'return_location' => ! empty($validated['return_location']) ? $validated['return_location'] : $booking->return_location,
-            'car_price_per_day' => $carPricePerDay,
-            'driver_fee_total' => $driverFeeTotal,
-            'total_price' => $totalPrice,
-            'status' => 'waiting_admin',
-            'payment_status' => $validated['payment_status'],
-            'payment_method' => $validated['payment_method'],
-            'marketing_notes' => trim(($validated['marketing_notes'] ?? ($booking->marketing_notes ?? '')).$carChangeNote),
-            'verified_by_marketing_at' => now(),
-        ]);
+            $targetCarId = ! empty($validated['car_id']) ? (int) $validated['car_id'] : $lockedBooking->car_id;
+
+            /** @var Car $car */
+            $car = Car::query()
+                ->whereKey($targetCarId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $startStr = $startDate->toDateString();
+            $endStr = $endDate->toDateString();
+
+            if ($car->status === 'maintenance') {
+                throw ValidationException::withMessages([
+                    'car_id' => "Unit dengan plat {$car->license_plate} sedang dalam masa perawatan di bengkel.",
+                ]);
+            }
+
+            $pickupTime = $validated['pickup_time'] ?? $lockedBooking->pickup_time;
+            $returnTime = $validated['return_time'] ?? $lockedBooking->return_time;
+
+            if ($car->hasScheduleConflict($startStr, $endStr, $lockedBooking->id, $pickupTime, $returnTime)) {
+                throw ValidationException::withMessages([
+                    'car_id' => "Unit dengan plat {$car->license_plate} bentrok dengan jadwal pesanan lain pada tanggal {$startDate->format('d/m/Y')} s/d {$endDate->format('d/m/Y')}.",
+                ]);
+            }
+
+            $carChangeNote = '';
+            if ($targetCarId !== $lockedBooking->car_id) {
+                $oldPlate = $lockedBooking->car !== null ? $lockedBooking->car->license_plate : 'Lama';
+                $carChangeNote = " [Unit dipindah oleh Marketing dari plat {$oldPlate} ke {$car->license_plate}]";
+            }
+
+            $withDriver = (bool) ($validated['with_driver'] ?? $lockedBooking->with_driver);
+            $carPricePerDay = $car->price_per_day;
+            $driverRate = $car->with_driver_price;
+
+            $schedule = Booking::calculateRentalSchedule(
+                $startDate,
+                $endDate,
+                $validated['pickup_time'] ?? $lockedBooking->pickup_time,
+                $validated['return_time'] ?? $lockedBooking->return_time,
+                $carPricePerDay
+            );
+
+            $totalDays = $schedule['total_days'];
+            $overtimeFee = $schedule['overtime_fee'];
+            $driverFeeTotal = $withDriver ? ($driverRate * $totalDays) : 0;
+            $totalPrice = ($carPricePerDay * $totalDays) + $driverFeeTotal + $overtimeFee;
+
+            $resolvedDpAmount = isset($validated['dp_amount']) && (int) $validated['dp_amount'] > 0
+                ? min($totalPrice, (int) $validated['dp_amount'])
+                : ($lockedBooking->dp_amount !== null && $lockedBooking->dp_amount > 0
+                    ? min($totalPrice, (int) $lockedBooking->dp_amount)
+                    : (int) round($totalPrice * 0.5));
+
+            $paidAmount = $validated['payment_status'] === 'paid'
+                ? $totalPrice
+                : $resolvedDpAmount;
+
+            $ktpPhotoUrl = $this->saveUploadedDocument($request->file('ktp_photo'), 'ktp', $lockedBooking->ktp_photo_url) ?? $lockedBooking->ktp_photo_url;
+            $simPhotoUrl = $this->saveUploadedDocument($request->file('sim_photo'), 'sim', $lockedBooking->sim_photo_url) ?? $lockedBooking->sim_photo_url;
+            $kkPhotoUrl = $this->saveUploadedDocument($request->file('kk_photo'), 'kk', $lockedBooking->kk_photo_url) ?? $lockedBooking->kk_photo_url;
+            $paymentProofUrl = $this->saveUploadedDocument($request->file('payment_proof'), 'bukti', $lockedBooking->payment_proof_url) ?? $lockedBooking->payment_proof_url;
+
+            $lockedBooking->update([
+                'user_id' => $currentUser->id,
+                'car_id' => $car->id,
+                'customer_identity_number' => $validated['customer_ktp_number'],
+                'customer_ktp_number' => $validated['customer_ktp_number'],
+                'customer_sim_number' => $validated['customer_sim_number'],
+                'customer_kk_number' => $validated['customer_kk_number'],
+                'customer_address' => ! empty($validated['customer_address']) ? $validated['customer_address'] : $lockedBooking->customer_address,
+                'ktp_photo_url' => $ktpPhotoUrl,
+                'sim_photo_url' => $simPhotoUrl,
+                'kk_photo_url' => $kkPhotoUrl,
+                'payment_proof_url' => $paymentProofUrl,
+                'start_date' => $startStr,
+                'end_date' => $endStr,
+                'pickup_time' => $schedule['pickup_time'],
+                'return_time' => $schedule['return_time'],
+                'total_days' => $totalDays,
+                'with_driver' => $withDriver,
+                'pickup_location' => ! empty($validated['pickup_location']) ? $validated['pickup_location'] : $lockedBooking->pickup_location,
+                'return_location' => ! empty($validated['return_location']) ? $validated['return_location'] : $lockedBooking->return_location,
+                'car_price_per_day' => $carPricePerDay,
+                'driver_fee_total' => $driverFeeTotal,
+                'overtime_fee' => $overtimeFee,
+                'total_price' => $totalPrice,
+                'dp_amount' => $validated['payment_status'] === 'dp' ? $resolvedDpAmount : $lockedBooking->dp_amount,
+                'paid_amount' => $paidAmount,
+                'status' => 'waiting_admin',
+                'payment_status' => $validated['payment_status'],
+                'payment_method' => $validated['payment_method'],
+                'marketing_notes' => trim(($validated['marketing_notes'] ?? ($lockedBooking->marketing_notes ?? '')).$carChangeNote),
+                'verified_by_marketing_at' => now(),
+            ]);
+        });
 
         $paymentLabel = $validated['payment_status'] === 'paid' ? 'LUNAS' : 'SUDAH DP';
 
         return back()->with('toast', [
             'type' => 'success',
             'message' => "Laporan pesanan {$booking->booking_code} ({$paymentLabel}) berhasil disimpan dan diteruskan ke Admin untuk dikonfirmasi!",
-        ]);
-    }
-
-    /**
-     * Halaman Daftar Pesanan Khusus Marketing:
-     * Hanya menampilkan transaksi yang ditangani oleh dirinya sendiri
-     * ditambah antrean leads baru yang belum diklaim staf lain.
-     */
-    public function bookings(Request $request): Response
-    {
-        /** @var User $user */
-        $user = $request->user();
-
-        $availableCars = Car::query()->where('status', 'available')->orderBy('name')->get();
-
-        $bookings = Booking::query()
-            ->with(['car', 'user'])
-            ->where(function ($q) use ($user) {
-                $q->where('user_id', $user->id)
-                    ->orWhere(function ($sub) {
-                        $sub->whereNull('user_id')->where('status', 'pending');
-                    });
-            })
-            ->latest()
-            ->get();
-
-        return Inertia::render('bookings/index', [
-            'userRole' => 'marketing',
-            'currentUserId' => $user->id,
-            'bookings' => $bookings,
-            'cars' => $availableCars,
-            'stats' => [
-                'total' => $bookings->count(),
-                'pending' => $bookings->where('status', 'pending')->count(),
-                'waiting_admin' => $bookings->where('status', 'waiting_admin')->count(),
-                'confirmed' => $bookings->where('status', 'confirmed')->count(),
-                'ongoing' => $bookings->where('status', 'ongoing')->count(),
-                'completed' => $bookings->where('status', 'completed')->count(),
-                'cancelled' => $bookings->where('status', 'cancelled')->count(),
-            ],
-        ]);
-    }
-
-    /**
-     * Halaman Khusus Armada untuk Marketing:
-     * HANYA berisi kendaraan yang berstatus TERSEDIA (Available), Read-Only tanpa aksi edit.
-     */
-    public function fleet(Request $request): Response
-    {
-        $availableCars = Car::query()
-            ->where('status', 'available')
-            ->orderBy('price_per_day')
-            ->get();
-
-        return Inertia::render('fleet/marketing', [
-            'cars' => $availableCars,
-            'stats' => [
-                'total_ready' => $availableCars->count(),
-            ],
         ]);
     }
 }

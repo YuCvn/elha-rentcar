@@ -3,6 +3,7 @@ import { Briefcase, Crown, Globe, Megaphone } from 'lucide-react';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { getUserRoleBadge } from '@/lib/rental-utils';
+import { getRoleTheme } from '@/lib/role-theme';
 
 export function RoleSwitcher() {
     const { auth } = usePage<{
@@ -20,6 +21,7 @@ export function RoleSwitcher() {
 
     const currentRole = auth?.user?.role ?? 'guest';
     const currentBadge = getUserRoleBadge(currentRole);
+    const theme = getRoleTheme(currentRole);
 
     const handleSwitchRole = (role: string) => {
         if (isSwitching) {
@@ -43,10 +45,12 @@ export function RoleSwitcher() {
     };
 
     return (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-blue-500/20 bg-blue-500/5 px-4 py-2 text-xs">
+        <div
+            className={`flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 text-xs print:hidden ${theme.switcherBar}`}
+        >
             <div className="flex items-center gap-2">
                 <span className="font-semibold text-slate-600 dark:text-slate-300">
-                    Alur Akun Sistem:
+                    Akun Aktif:
                 </span>
                 {auth?.user ? (
                     <div className="flex items-center gap-1.5">
@@ -65,16 +69,12 @@ export function RoleSwitcher() {
                         variant="outline"
                         className="border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
                     >
-                        Halaman Guest (Calon Pembeli)
+                        Guest
                     </Badge>
                 )}
             </div>
 
             <div className="flex flex-wrap items-center gap-1">
-                <span className="mr-1 hidden text-[11px] text-slate-400 lg:inline">
-                    Simulasi Workflow:
-                </span>
-
                 <button
                     type="button"
                     disabled={isSwitching}
@@ -84,10 +84,10 @@ export function RoleSwitcher() {
                             ? 'bg-emerald-600 text-white shadow-xs'
                             : 'bg-white text-slate-700 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
                     }`}
-                    title="Halaman Guest (Calon Pembeli memesan mobil)"
+                    title="Halaman Publik"
                 >
                     <Globe className="size-3" />
-                    <span>Guest (Pembeli)</span>
+                    <span>Guest</span>
                 </button>
 
                 <button
@@ -96,10 +96,10 @@ export function RoleSwitcher() {
                     onClick={() => handleSwitchRole('marketing')}
                     className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition disabled:cursor-wait disabled:opacity-60 ${
                         currentRole === 'marketing'
-                            ? 'bg-amber-600 text-white shadow-xs'
+                            ? 'bg-orange-600 text-white shadow-xs'
                             : 'bg-white text-slate-700 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
                     }`}
-                    title="Marketing (Terima Notifikasi, WA Pembeli, Input Persyaratan & Bukti Bayar, Klik DP/Lunas)"
+                    title="Panel Marketing"
                 >
                     <Megaphone className="size-3" />
                     <span>Marketing</span>
@@ -114,7 +114,7 @@ export function RoleSwitcher() {
                             ? 'bg-blue-600 text-white shadow-xs'
                             : 'bg-white text-slate-700 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
                     }`}
-                    title="Admin (Konfirmasi Pesanan dari Marketing & Operasional Armada)"
+                    title="Panel Admin"
                 >
                     <Crown className="size-3" />
                     <span>Admin</span>
@@ -129,7 +129,7 @@ export function RoleSwitcher() {
                             ? 'bg-purple-600 text-white shadow-xs'
                             : 'bg-white text-slate-700 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
                     }`}
-                    title="Owner (Pantau Transaksi, Unduh Rekap Bulanan & Kelola Akun)"
+                    title="Panel Owner"
                 >
                     <Briefcase className="size-3" />
                     <span>Owner</span>

@@ -104,7 +104,7 @@ export function AppSidebar() {
 
     const footerNavItems: NavItem[] = [
         {
-            title: 'Halaman Guest (Calon Pembeli)',
+            title: 'Halaman Utama',
             href: '/',
             icon: Globe,
         },
@@ -121,7 +121,7 @@ export function AppSidebar() {
     ];
 
     return (
-        <Sidebar collapsible="icon" variant="inset">
+        <Sidebar collapsible="icon" variant="inset" className="print:hidden">
             <SidebarHeader>
                 <SidebarMenu>
                     <SidebarMenuItem>
