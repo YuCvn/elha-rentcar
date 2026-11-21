@@ -1,6 +1,6 @@
 import { Head, router, usePage } from '@inertiajs/react';
 import { CarFront, Plus, RotateCcw, Search } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FleetCarCard } from '@/components/fleet/fleet-car-card';
 import { FleetFormModal } from '@/components/fleet/fleet-form-modal';
 import {
@@ -17,42 +17,83 @@ import type { Car, PaginationMeta } from '@/types/rental';
 interface FleetPageProps {
     userRole?: string;
     cars: Car[];
+    allCars?: Car[];
+    archivedCount?: number;
     pagination?: PaginationMeta;
     stats: FleetStats;
+    filters?: {
+        search?: string;
+        status?: string;
+    };
 }
 
 export default function FleetIndex({
     userRole,
     cars,
+    allCars,
+    archivedCount = 0,
     pagination,
     stats,
+    filters,
 }: FleetPageProps) {
     const { auth } = usePage<{
         auth?: { user?: { role?: string } | null };
     }>().props;
     const resolvedRole = userRole ?? auth?.user?.role ?? 'admin';
     const theme = getRoleTheme(resolvedRole);
-    const [search, setSearch] = useState('');
-    const [statusFilter, setStatusFilter] = useState<string>('all');
+    const [search, setSearch] = useState(filters?.search ?? '');
+    const statusFilter = filters?.status ?? 'all';
+    const searchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [initialEditingCar, setInitialEditingCar] = useState<Car | null>(
         null,
     );
     const [pendingDeleteCar, setPendingDeleteCar] = useState<Car | null>(null);
 
-    const filteredCars = useMemo(() => {
-        return cars.filter((car) => {
-            const matchesSearch =
-                car.name.toLowerCase().includes(search.toLowerCase()) ||
-                car.brand.toLowerCase().includes(search.toLowerCase()) ||
-                car.license_plate.toLowerCase().includes(search.toLowerCase());
+    useEffect(() => {
+        return () => {
+            if (searchTimeoutRef.current !== null) {
+                clearTimeout(searchTimeoutRef.current);
+            }
+        };
+    }, []);
 
-            const matchesStatus =
-                statusFilter === 'all' || car.status === statusFilter;
+    const navigateWithFilters = (nextSearch: string, nextStatus: string) => {
+        const params: Record<string, string> = {};
+        if (nextSearch.trim() !== '') {
+            params.search = nextSearch.trim();
+        }
+        if (nextStatus !== 'all') {
+            params.status = nextStatus;
+        }
 
-            return matchesSearch && matchesStatus;
+        router.get('/fleet', params, {
+            preserveState: true,
+            preserveScroll: true,
+            replace: true,
         });
-    }, [cars, search, statusFilter]);
+    };
+
+    const handleSearchChange = (value: string) => {
+        setSearch(value);
+        if (searchTimeoutRef.current !== null) {
+            clearTimeout(searchTimeoutRef.current);
+        }
+        searchTimeoutRef.current = setTimeout(() => {
+            navigateWithFilters(value, statusFilter);
+        }, 300);
+    };
+
+    const handleStatusChange = (nextStatus: string) => {
+        if (searchTimeoutRef.current !== null) {
+            clearTimeout(searchTimeoutRef.current);
+        }
+        navigateWithFilters(search, nextStatus);
+    };
+
+    const handleRestore = (car: Car) => {
+        router.post(`/fleet/${car.id}/restore`, {}, { preserveScroll: true });
+    };
 
     const openCreateModal = () => {
         setInitialEditingCar(null);
@@ -112,7 +153,7 @@ export default function FleetIndex({
                         <Input
                             aria-label="Cari armada"
                             value={search}
-                            onChange={(e) => setSearch(e.target.value)}
+                            onChange={(e) => handleSearchChange(e.target.value)}
                             placeholder="Cari nama mobil, merk, atau plat nomor..."
                             className="pl-9"
                         />
@@ -120,18 +161,23 @@ export default function FleetIndex({
                     <select
                         aria-label="Filter status unit armada"
                         value={statusFilter}
-                        onChange={(e) => setStatusFilter(e.target.value)}
+                        onChange={(e) => handleStatusChange(e.target.value)}
                         className="flex h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs dark:bg-slate-900"
                     >
-                        <option value="all">Semua Status</option>
+                        <option value="all">Semua Status Aktif</option>
                         <option value="available">Tersedia</option>
                         <option value="rented">Sedang Disewa</option>
                         <option value="maintenance">Servis / Perawatan</option>
+                        {resolvedRole !== 'owner' && archivedCount > 0 && (
+                            <option value="archived">
+                                Arsip / Dihapus ({archivedCount})
+                            </option>
+                        )}
                     </select>
                 </div>
 
                 {/* Fleet Cards Grid */}
-                {filteredCars.length === 0 ? (
+                {cars.length === 0 ? (
                     <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-card p-10 text-center">
                         <CarFront className="mb-3 size-10 text-muted-foreground" />
                         <h3 className="text-base font-bold text-foreground">
@@ -148,7 +194,7 @@ export default function FleetIndex({
                                 size="sm"
                                 onClick={() => {
                                     setSearch('');
-                                    setStatusFilter('all');
+                                    navigateWithFilters('', 'all');
                                 }}
                                 className="mt-4 gap-1.5"
                             >
@@ -159,13 +205,14 @@ export default function FleetIndex({
                     </div>
                 ) : (
                     <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                        {filteredCars.map((car) => (
+                        {cars.map((car) => (
                             <FleetCarCard
                                 key={car.id}
                                 car={car}
                                 userRole={resolvedRole}
                                 onEdit={openEditModal}
                                 onDelete={handleDelete}
+                                onRestore={handleRestore}
                             />
                         ))}
                     </div>
@@ -194,7 +241,7 @@ export default function FleetIndex({
                             : 'create'
                     }
                     initialCar={initialEditingCar}
-                    cars={cars}
+                    cars={allCars ?? cars}
                     userRole={resolvedRole}
                     onClose={() => setIsModalOpen(false)}
                 />

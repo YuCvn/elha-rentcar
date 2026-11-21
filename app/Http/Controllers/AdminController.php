@@ -509,12 +509,37 @@ class AdminController extends Controller
     {
         Gate::authorize('delete', $car);
 
+        if ($car->bookings()->whereIn('status', ['confirmed', 'ongoing'])->exists()) {
+            abort(422, "Unit {$car->name} ({$car->license_plate}) tidak dapat dihapus karena masih memiliki pesanan berstatus Terkonfirmasi atau Sedang Berjalan.");
+        }
+
         $name = $car->name;
         $car->delete();
 
         return back()->with('toast', [
             'type' => 'success',
-            'message' => "Mobil {$name} berhasil dihapus dari armada.",
+            'message' => "Mobil {$name} berhasil dihapus dan diarsipkan dari armada.",
+        ]);
+    }
+
+    /**
+     * Restore a soft-deleted vehicle back into the active fleet catalog.
+     */
+    public function restoreCar(int $carId): RedirectResponse
+    {
+        /** @var Car $car */
+        $car = Car::onlyTrashed()->findOrFail($carId);
+        Gate::authorize('update', $car);
+
+        if (Car::query()->where('license_plate', $car->license_plate)->exists()) {
+            abort(422, "Plat nomor {$car->license_plate} sudah digunakan oleh unit armada aktif lain.");
+        }
+
+        $car->restore();
+
+        return back()->with('toast', [
+            'type' => 'success',
+            'message' => "Unit {$car->name} ({$car->license_plate}) berhasil dipulihkan ke armada aktif.",
         ]);
     }
 

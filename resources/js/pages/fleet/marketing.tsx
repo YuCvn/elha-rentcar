@@ -1,14 +1,15 @@
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import {
     CalendarCheck2,
     Car as CarIcon,
     CheckCircle2,
     Fuel,
     Gauge,
+    RotateCcw,
     Search,
     Users,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -19,7 +20,12 @@ import type { Car, PaginationMeta } from '@/types/rental';
 
 interface MarketingFleetProps {
     cars: Car[];
+    categories?: string[];
     pagination?: PaginationMeta;
+    filters?: {
+        search?: string;
+        category?: string;
+    };
     stats: {
         total_ready: number;
     };
@@ -27,31 +33,64 @@ interface MarketingFleetProps {
 
 export default function MarketingFleet({
     cars,
+    categories: serverCategories,
     pagination,
+    filters,
     stats,
 }: MarketingFleetProps) {
     const theme = getRoleTheme('marketing');
-    const [search, setSearch] = useState('');
-    const [categoryFilter, setCategoryFilter] = useState<string>('all');
+    const [search, setSearch] = useState(filters?.search ?? '');
+    const categoryFilter = filters?.category ?? 'all';
+    const searchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    useEffect(() => {
+        return () => {
+            if (searchTimeoutRef.current !== null) {
+                clearTimeout(searchTimeoutRef.current);
+            }
+        };
+    }, []);
 
     const categories = useMemo(() => {
+        if (serverCategories && serverCategories.length > 0) {
+            return ['all', ...serverCategories];
+        }
         const unique = Array.from(new Set(cars.map((c) => c.category)));
         return ['all', ...unique];
-    }, [cars]);
+    }, [cars, serverCategories]);
 
-    const filteredCars = useMemo(() => {
-        return cars.filter((car) => {
-            const matchesSearch =
-                car.name.toLowerCase().includes(search.toLowerCase()) ||
-                car.brand.toLowerCase().includes(search.toLowerCase()) ||
-                car.license_plate.toLowerCase().includes(search.toLowerCase());
+    const navigateWithFilters = (nextSearch: string, nextCategory: string) => {
+        const params: Record<string, string> = {};
+        if (nextSearch.trim() !== '') {
+            params.search = nextSearch.trim();
+        }
+        if (nextCategory !== 'all') {
+            params.category = nextCategory;
+        }
 
-            const matchesCategory =
-                categoryFilter === 'all' || car.category === categoryFilter;
-
-            return matchesSearch && matchesCategory;
+        router.get('/fleet', params, {
+            preserveState: true,
+            preserveScroll: true,
+            replace: true,
         });
-    }, [cars, search, categoryFilter]);
+    };
+
+    const handleSearchChange = (value: string) => {
+        setSearch(value);
+        if (searchTimeoutRef.current !== null) {
+            clearTimeout(searchTimeoutRef.current);
+        }
+        searchTimeoutRef.current = setTimeout(() => {
+            navigateWithFilters(value, categoryFilter);
+        }, 300);
+    };
+
+    const handleCategoryChange = (nextCategory: string) => {
+        if (searchTimeoutRef.current !== null) {
+            clearTimeout(searchTimeoutRef.current);
+        }
+        navigateWithFilters(search, nextCategory);
+    };
 
     return (
         <>
@@ -91,7 +130,7 @@ export default function MarketingFleet({
                         <Input
                             placeholder="Cari nama mobil, merk, plat..."
                             value={search}
-                            onChange={(e) => setSearch(e.target.value)}
+                            onChange={(e) => handleSearchChange(e.target.value)}
                             className="pl-9"
                         />
                     </div>
@@ -109,7 +148,7 @@ export default function MarketingFleet({
                                         ? 'default'
                                         : 'outline'
                                 }
-                                onClick={() => setCategoryFilter(cat)}
+                                onClick={() => handleCategoryChange(cat)}
                                 className={`text-xs capitalize ${
                                     categoryFilter === cat
                                         ? theme.activeTab
@@ -123,7 +162,7 @@ export default function MarketingFleet({
                 </div>
 
                 {/* Grid Kartu Mobil Tersedia */}
-                {filteredCars.length === 0 ? (
+                {cars.length === 0 ? (
                     <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border p-12 text-center">
                         <CarIcon className="size-12 text-muted-foreground/50" />
                         <h3 className="mt-3 text-base font-bold">
@@ -133,10 +172,25 @@ export default function MarketingFleet({
                             Coba ubah kata kunci pencarian atau pilih kategori
                             lain.
                         </p>
+                        {(search !== '' || categoryFilter !== 'all') && (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => {
+                                    setSearch('');
+                                    navigateWithFilters('', 'all');
+                                }}
+                                className="mt-4 gap-1.5"
+                            >
+                                <RotateCcw className="size-3.5" />
+                                <span>Reset Filter</span>
+                            </Button>
+                        )}
                     </div>
                 ) : (
                     <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-                        {filteredCars.map((car) => (
+                        {cars.map((car) => (
                             <div
                                 key={car.id}
                                 className={`flex flex-col overflow-hidden rounded-2xl border border-border bg-card transition-all hover:shadow-md ${theme.cardHoverBorder}`}

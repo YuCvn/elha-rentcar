@@ -333,7 +333,7 @@ class RentalMetricsService
     }
 
     /**
-     * Build paginated bookings index props for Owner, Marketing, or Admin.
+     * Build paginated & server-filtered bookings index props for Owner, Marketing, or Admin.
      *
      * @return array<string, mixed>
      */
@@ -341,6 +341,8 @@ class RentalMetricsService
     {
         $isMarketing = $user->isMarketing();
         $perPage = max(5, min(50, (int) $request->integer('per_page', 20)));
+        $search = trim((string) $request->query('search', ''));
+        $statusFilter = trim((string) $request->query('status', 'all'));
 
         $query = Booking::query()
             ->with(['car', 'user'])
@@ -353,6 +355,28 @@ class RentalMetricsService
                         $leadSub->whereNull('user_id')->where('status', 'pending');
                     });
             });
+        }
+
+        if ($search !== '') {
+            $like = '%'.strtolower($search).'%';
+            $query->where(function ($sub) use ($like): void {
+                $sub->whereRaw('LOWER(booking_code) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(customer_name) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(customer_phone) LIKE ?', [$like])
+                    ->orWhereRaw("LOWER(COALESCE(customer_address, '')) LIKE ?", [$like])
+                    ->orWhereHas('car', function ($carSub) use ($like): void {
+                        $carSub->withTrashed()
+                            ->whereRaw('LOWER(name) LIKE ?', [$like])
+                            ->orWhereRaw('LOWER(license_plate) LIKE ?', [$like]);
+                    });
+            });
+        }
+
+        $allowedStatuses = ['pending', 'waiting_admin', 'confirmed', 'ongoing', 'completed', 'cancelled'];
+        if (in_array($statusFilter, $allowedStatuses, true)) {
+            $query->where('status', $statusFilter);
+        } else {
+            $statusFilter = 'all';
         }
 
         $paginator = $query->paginate($perPage)->withQueryString();
@@ -370,47 +394,113 @@ class RentalMetricsService
             'pagination' => $this->formatPagination($paginator),
             'cars' => $cars,
             'stats' => $this->getBookingStatusCounts($isMarketing ? $user->id : null),
+            'filters' => [
+                'search' => $search,
+                'status' => $statusFilter,
+            ],
         ];
     }
 
     /**
-     * Build paginated fleet management/catalog props based on user role.
+     * Build paginated & server-filtered fleet management/catalog props based on user role.
      *
      * @return array<string, mixed>
      */
     public function buildFleetProps(User $user, Request $request): array
     {
         $perPage = max(6, min(48, (int) $request->integer('per_page', 24)));
+        $search = trim((string) $request->query('search', ''));
 
         if ($user->isMarketing()) {
-            $paginator = Car::query()
+            $categoryFilter = trim((string) $request->query('category', 'all'));
+            $categories = Car::query()
                 ->where('status', 'available')
-                ->orderBy('price_per_day')
-                ->paginate($perPage)
-                ->withQueryString();
+                ->distinct()
+                ->orderBy('category')
+                ->pluck('category')
+                ->values()
+                ->all();
+
+            $query = Car::query()
+                ->where('status', 'available')
+                ->orderBy('price_per_day');
+
+            if ($search !== '') {
+                $like = '%'.strtolower($search).'%';
+                $query->where(function ($sub) use ($like): void {
+                    $sub->whereRaw('LOWER(name) LIKE ?', [$like])
+                        ->orWhereRaw('LOWER(brand) LIKE ?', [$like])
+                        ->orWhereRaw('LOWER(license_plate) LIKE ?', [$like]);
+                });
+            }
+
+            if ($categoryFilter !== '' && $categoryFilter !== 'all') {
+                $query->where('category', $categoryFilter);
+            } else {
+                $categoryFilter = 'all';
+            }
+
+            $paginator = $query->paginate($perPage)->withQueryString();
 
             return [
                 'cars' => $paginator->items(),
                 'pagination' => $this->formatPagination($paginator),
+                'categories' => $categories,
+                'filters' => [
+                    'search' => $search,
+                    'category' => $categoryFilter,
+                ],
                 'stats' => [
-                    'total_ready' => $paginator->total(),
+                    'total_ready' => Car::query()->where('status', 'available')->count(),
                 ],
             ];
         }
 
-        $paginator = Car::query()
-            ->withCount('bookings')
-            ->orderBy('name')
-            ->paginate($perPage)
-            ->withQueryString();
+        $statusFilter = trim((string) $request->query('status', 'all'));
 
+        if ($statusFilter === 'archived') {
+            $query = Car::onlyTrashed()
+                ->withCount('bookings')
+                ->orderByDesc('deleted_at');
+        } else {
+            $query = Car::query()
+                ->withCount('bookings')
+                ->orderBy('name');
+
+            if (in_array($statusFilter, ['available', 'rented', 'maintenance'], true)) {
+                $query->where('status', $statusFilter);
+            } else {
+                $statusFilter = 'all';
+            }
+        }
+
+        if ($search !== '') {
+            $like = '%'.strtolower($search).'%';
+            $query->where(function ($sub) use ($like): void {
+                $sub->whereRaw('LOWER(name) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(brand) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(license_plate) LIKE ?', [$like]);
+            });
+        }
+
+        $paginator = $query->paginate($perPage)->withQueryString();
         $carStats = $this->getCarStats();
+
+        $allCars = Car::query()
+            ->orderBy('name')
+            ->get();
 
         return [
             'userRole' => $user->role,
             'isReadOnly' => $user->isOwner(),
             'cars' => $paginator->items(),
+            'allCars' => $allCars,
+            'archivedCount' => Car::onlyTrashed()->count(),
             'pagination' => $this->formatPagination($paginator),
+            'filters' => [
+                'search' => $search,
+                'status' => $statusFilter,
+            ],
             'stats' => [
                 'total' => $carStats['total_cars'],
                 'available' => $carStats['available_cars'],

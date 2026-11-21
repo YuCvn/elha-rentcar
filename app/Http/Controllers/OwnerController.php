@@ -45,10 +45,29 @@ class OwnerController extends Controller
         $this->ensureIsOwner($request);
 
         $perPage = max(5, min(50, (int) $request->integer('per_page', 20)));
+        $search = trim((string) $request->query('search', ''));
+        $roleFilter = trim((string) $request->query('role', 'all'));
 
-        $paginator = User::query()
+        $query = User::query()
             ->whereIn('role', ['owner', 'admin', 'marketing'])
-            ->withCount('bookings')
+            ->withCount('bookings');
+
+        if ($search !== '') {
+            $like = '%'.strtolower($search).'%';
+            $query->where(function ($sub) use ($like): void {
+                $sub->whereRaw('LOWER(name) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(email) LIKE ?', [$like])
+                    ->orWhereRaw("LOWER(COALESCE(phone, '')) LIKE ?", [$like]);
+            });
+        }
+
+        if (in_array($roleFilter, ['owner', 'admin', 'marketing'], true)) {
+            $query->where('role', $roleFilter);
+        } else {
+            $roleFilter = 'all';
+        }
+
+        $paginator = $query
             ->orderByRaw("CASE role WHEN 'owner' THEN 1 WHEN 'admin' THEN 2 WHEN 'marketing' THEN 3 ELSE 4 END")
             ->orderBy('name')
             ->paginate($perPage)
@@ -58,6 +77,10 @@ class OwnerController extends Controller
             'users' => $paginator->items(),
             'pagination' => $this->metrics->formatPagination($paginator),
             'stats' => $this->metrics->getUserRoleCounts(),
+            'filters' => [
+                'search' => $search,
+                'role' => $roleFilter,
+            ],
         ]);
     }
 

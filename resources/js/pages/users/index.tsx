@@ -1,6 +1,6 @@
 import { Head, router } from '@inertiajs/react';
 import { Download, Filter, Search, UserPlus } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { ConfirmActionDialog } from '@/components/ui/confirm-action-dialog';
 import { Input } from '@/components/ui/input';
@@ -18,34 +18,68 @@ interface UsersPageProps {
     users: UserItem[];
     pagination?: PaginationMeta;
     stats: UsersStats;
+    filters?: {
+        search?: string;
+        role?: string;
+    };
 }
 
 export default function UsersIndex({
     users,
     pagination,
     stats,
+    filters,
 }: UsersPageProps) {
     const currentYear = new Date().getFullYear();
-    const [search, setSearch] = useState('');
-    const [roleFilter, setRoleFilter] = useState<string>('all');
+    const [search, setSearch] = useState(filters?.search ?? '');
+    const roleFilter = filters?.role ?? 'all';
+    const searchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [updatingUserId, setUpdatingUserId] = useState<number | null>(null);
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
     const [pendingDeleteUser, setPendingDeleteUser] = useState<UserItem | null>(
         null,
     );
 
-    const filteredUsers = useMemo(() => {
-        return users.filter((u) => {
-            const matchesSearch =
-                u.name.toLowerCase().includes(search.toLowerCase()) ||
-                u.email.toLowerCase().includes(search.toLowerCase()) ||
-                (u.phone && u.phone.includes(search));
+    useEffect(() => {
+        return () => {
+            if (searchTimeoutRef.current !== null) {
+                clearTimeout(searchTimeoutRef.current);
+            }
+        };
+    }, []);
 
-            const matchesRole = roleFilter === 'all' || u.role === roleFilter;
+    const navigateWithFilters = (nextSearch: string, nextRole: string) => {
+        const params: Record<string, string> = {};
+        if (nextSearch.trim() !== '') {
+            params.search = nextSearch.trim();
+        }
+        if (nextRole !== 'all') {
+            params.role = nextRole;
+        }
 
-            return matchesSearch && matchesRole;
+        router.get('/users', params, {
+            preserveState: true,
+            preserveScroll: true,
+            replace: true,
         });
-    }, [users, search, roleFilter]);
+    };
+
+    const handleSearchChange = (value: string) => {
+        setSearch(value);
+        if (searchTimeoutRef.current !== null) {
+            clearTimeout(searchTimeoutRef.current);
+        }
+        searchTimeoutRef.current = setTimeout(() => {
+            navigateWithFilters(value, roleFilter);
+        }, 300);
+    };
+
+    const handleRoleFilterChange = (nextRole: string) => {
+        if (searchTimeoutRef.current !== null) {
+            clearTimeout(searchTimeoutRef.current);
+        }
+        navigateWithFilters(search, nextRole);
+    };
 
     const handleRoleChange = (userId: number, newRole: string) => {
         setUpdatingUserId(userId);
@@ -120,7 +154,7 @@ export default function UsersIndex({
                         <Input
                             placeholder="Cari nama staf, email, atau nomor telepon..."
                             value={search}
-                            onChange={(e) => setSearch(e.target.value)}
+                            onChange={(e) => handleSearchChange(e.target.value)}
                             className="pl-9 text-sm"
                         />
                     </div>
@@ -139,7 +173,7 @@ export default function UsersIndex({
                             <button
                                 key={btn.key}
                                 type="button"
-                                onClick={() => setRoleFilter(btn.key)}
+                                onClick={() => handleRoleFilterChange(btn.key)}
                                 className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
                                     roleFilter === btn.key
                                         ? 'bg-purple-600 text-white'
@@ -153,7 +187,7 @@ export default function UsersIndex({
                 </div>
 
                 <UsersTable
-                    users={filteredUsers}
+                    users={users}
                     updatingUserId={updatingUserId}
                     onRoleChange={handleRoleChange}
                     onDeleteUser={handleDeleteUser}

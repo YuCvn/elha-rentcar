@@ -3,6 +3,7 @@ import {
     Edit3,
     Fuel,
     Gauge,
+    RotateCcw,
     Trash2,
     Users,
 } from 'lucide-react';
@@ -17,6 +18,7 @@ interface FleetCarCardProps {
     userRole?: string;
     onEdit: (car: Car) => void;
     onDelete: (car: Car) => void;
+    onRestore?: (car: Car) => void;
 }
 
 export function FleetCarCard({
@@ -24,8 +26,16 @@ export function FleetCarCard({
     userRole = 'admin',
     onEdit,
     onDelete,
+    onRestore,
 }: FleetCarCardProps) {
-    const badge = getCarStatusBadge(car.status);
+    const isArchived = Boolean(car.deleted_at);
+    const badge = isArchived
+        ? {
+              label: 'Diarsipkan',
+              className:
+                  'border-slate-400/50 bg-slate-900/80 text-slate-100 dark:bg-slate-800/90',
+          }
+        : getCarStatusBadge(car.status);
     const theme = getRoleTheme(userRole);
 
     return (
@@ -99,25 +109,40 @@ export function FleetCarCard({
 
                 {userRole !== 'owner' && (
                     <div className="mt-4 flex items-center gap-2 pt-2">
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            className="flex-1"
-                            onClick={() => onEdit(car)}
-                        >
-                            <Edit3 className="mr-1.5 size-3.5" />
-                            Edit
-                        </Button>
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            className="text-rose-600 hover:bg-rose-500/10 hover:text-rose-600"
-                            onClick={() => onDelete(car)}
-                        >
-                            <Trash2 className="size-3.5" />
-                        </Button>
+                        {isArchived ? (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="flex-1 gap-1.5 border-emerald-500/40 text-emerald-700 hover:bg-emerald-500/10 hover:text-emerald-700 dark:text-emerald-400"
+                                onClick={() => onRestore?.(car)}
+                            >
+                                <RotateCcw className="size-3.5" />
+                                <span>Pulihkan Unit</span>
+                            </Button>
+                        ) : (
+                            <>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    className="flex-1"
+                                    onClick={() => onEdit(car)}
+                                >
+                                    <Edit3 className="mr-1.5 size-3.5" />
+                                    Edit
+                                </Button>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    className="text-rose-600 hover:bg-rose-500/10 hover:text-rose-600"
+                                    onClick={() => onDelete(car)}
+                                >
+                                    <Trash2 className="size-3.5" />
+                                </Button>
+                            </>
+                        )}
                     </div>
                 )}
             </div>

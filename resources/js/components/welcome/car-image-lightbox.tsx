@@ -120,7 +120,8 @@ export function CarImageLightbox({ car, onClose }: CarImageLightboxProps) {
                 {/* Footer instructions */}
                 <div className="pt-1 text-center text-xs text-slate-400">
                     Gunakan tombol zoom di kanan atas untuk
-                    memperbesar/memperkecil gambar, atau tekan Esc untuk menutup.
+                    memperbesar/memperkecil gambar, atau tekan Esc untuk
+                    menutup.
                 </div>
             </DialogContent>
         </Dialog>

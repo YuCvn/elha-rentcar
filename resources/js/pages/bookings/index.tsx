@@ -1,6 +1,6 @@
 import { Head, router, usePage } from '@inertiajs/react';
 import { CalendarX2, Plus, RotateCcw, Search } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { BookingWorkflowModal } from '@/components/booking-workflow-modal';
 import { BookingCard } from '@/components/bookings/booking-card';
@@ -30,6 +30,10 @@ interface BookingsPageProps {
     pagination?: PaginationMeta;
     cars: Car[];
     stats: BookingsStats;
+    filters?: {
+        search?: string;
+        status?: string;
+    };
 }
 
 export default function BookingsIndex({
@@ -40,6 +44,7 @@ export default function BookingsIndex({
     pagination,
     cars,
     stats,
+    filters,
 }: BookingsPageProps) {
     const page = usePage();
     const initialCarId = useMemo(() => {
@@ -50,8 +55,9 @@ export default function BookingsIndex({
     }, [page.url]);
 
     const theme = getRoleTheme(userRole);
-    const [search, setSearch] = useState('');
-    const [statusFilter, setStatusFilter] = useState<string>('all');
+    const [search, setSearch] = useState(filters?.search ?? '');
+    const statusFilter = filters?.status ?? 'all';
+    const searchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(() =>
         Boolean(initialCarId && userRole !== 'owner' && !isReadOnly),
     );
@@ -60,25 +66,46 @@ export default function BookingsIndex({
     const [pendingDeleteBooking, setPendingDeleteBooking] =
         useState<Booking | null>(null);
 
-    const filteredBookings = useMemo(() => {
-        return bookings.filter((b) => {
-            const matchesSearch =
-                b.booking_code.toLowerCase().includes(search.toLowerCase()) ||
-                b.customer_name.toLowerCase().includes(search.toLowerCase()) ||
-                b.customer_phone.toLowerCase().includes(search.toLowerCase()) ||
-                (b.customer_address ?? '')
-                    .toLowerCase()
-                    .includes(search.toLowerCase()) ||
-                (b.car?.name ?? '')
-                    .toLowerCase()
-                    .includes(search.toLowerCase());
+    useEffect(() => {
+        return () => {
+            if (searchTimeoutRef.current !== null) {
+                clearTimeout(searchTimeoutRef.current);
+            }
+        };
+    }, []);
 
-            const matchesStatus =
-                statusFilter === 'all' || b.status === statusFilter;
+    const navigateWithFilters = (nextSearch: string, nextStatus: string) => {
+        const params: Record<string, string> = {};
+        if (nextSearch.trim() !== '') {
+            params.search = nextSearch.trim();
+        }
+        if (nextStatus !== 'all') {
+            params.status = nextStatus;
+        }
 
-            return matchesSearch && matchesStatus;
+        router.get('/bookings', params, {
+            preserveState: true,
+            preserveScroll: true,
+            replace: true,
         });
-    }, [bookings, search, statusFilter]);
+    };
+
+    const handleSearchChange = (value: string) => {
+        setSearch(value);
+        if (searchTimeoutRef.current !== null) {
+            clearTimeout(searchTimeoutRef.current);
+        }
+        searchTimeoutRef.current = setTimeout(() => {
+            navigateWithFilters(value, statusFilter);
+        }, 300);
+    };
+
+    const handleStatusFilterChange = (nextStatus: string) => {
+        if (searchTimeoutRef.current !== null) {
+            clearTimeout(searchTimeoutRef.current);
+        }
+        navigateWithFilters(search, nextStatus);
+    };
 
     const handleStatusChange = (
         bookingId: number,
@@ -177,7 +204,7 @@ export default function BookingsIndex({
                     stats={stats}
                     statusFilter={statusFilter}
                     userRole={userRole}
-                    onChangeStatusFilter={setStatusFilter}
+                    onChangeStatusFilter={handleStatusFilterChange}
                 />
 
                 {/* Search Box */}
@@ -186,14 +213,14 @@ export default function BookingsIndex({
                     <Input
                         aria-label="Cari transaksi"
                         value={search}
-                        onChange={(e) => setSearch(e.target.value)}
+                        onChange={(e) => handleSearchChange(e.target.value)}
                         placeholder="Cari kode booking, nama penyewa, nomor WA, atau mobil..."
                         className="pl-9"
                     />
                 </div>
 
                 {/* Bookings List */}
-                {filteredBookings.length === 0 ? (
+                {bookings.length === 0 ? (
                     <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-card p-10 text-center">
                         <CalendarX2 className="mb-3 size-10 text-muted-foreground" />
                         <h3 className="text-base font-bold text-foreground">
@@ -211,7 +238,7 @@ export default function BookingsIndex({
                                 size="sm"
                                 onClick={() => {
                                     setSearch('');
-                                    setStatusFilter('all');
+                                    navigateWithFilters('', 'all');
                                 }}
                                 className="mt-4 gap-1.5"
                             >
@@ -222,7 +249,7 @@ export default function BookingsIndex({
                     </div>
                 ) : (
                     <div className="space-y-4">
-                        {filteredBookings.map((booking) => (
+                        {bookings.map((booking) => (
                             <BookingCard
                                 key={booking.id}
                                 booking={booking}
