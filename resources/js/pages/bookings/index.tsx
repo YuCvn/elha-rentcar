@@ -135,7 +135,7 @@ export default function BookingsIndex({
 
     const handleStatusChange = (
         bookingId: number,
-        status: BookingStatus,
+        status: BookingStatus | null,
         paymentStatus: PaymentStatus,
     ) => {
         if (userRole === 'owner') {
@@ -148,14 +148,16 @@ export default function BookingsIndex({
             return;
         }
 
-        router.patch(
-            `/bookings/${bookingId}/status`,
-            {
-                status,
-                payment_status: paymentStatus,
-            },
-            { preserveScroll: true },
-        );
+        const payload: Record<string, string> = {
+            payment_status: paymentStatus,
+        };
+        if (status !== null) {
+            payload.status = status;
+        }
+
+        router.patch(`/bookings/${bookingId}/status`, payload, {
+            preserveScroll: true,
+        });
     };
 
     const handleAdminConfirm = (bookingId: number) => {
@@ -555,7 +557,7 @@ export default function BookingsIndex({
                                                                 onClick={() =>
                                                                     handleStatusChange(
                                                                         booking.id,
-                                                                        'confirmed',
+                                                                        null,
                                                                         'paid',
                                                                     )
                                                                 }

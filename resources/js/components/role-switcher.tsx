@@ -1,5 +1,6 @@
 import { router, usePage } from '@inertiajs/react';
 import { Briefcase, Crown, Globe, Megaphone } from 'lucide-react';
+import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { getUserRoleBadge } from '@/lib/rental-utils';
 
@@ -15,15 +16,28 @@ export function RoleSwitcher() {
         };
     }>().props;
 
+    const [isSwitching, setIsSwitching] = useState(false);
+
     const currentRole = auth?.user?.role ?? 'guest';
     const currentBadge = getUserRoleBadge(currentRole);
 
     const handleSwitchRole = (role: string) => {
+        if (isSwitching) {
+            return;
+        }
+
+        router.flushAll();
         router.post(
             '/switch-role',
             { role },
             {
-                preserveScroll: true,
+                preserveState: false,
+                onBefore: () => setIsSwitching(true),
+                onSuccess: () => router.flushAll(),
+                onFinish: () => {
+                    router.flushAll();
+                    setIsSwitching(false);
+                },
             },
         );
     };
@@ -63,8 +77,9 @@ export function RoleSwitcher() {
 
                 <button
                     type="button"
+                    disabled={isSwitching}
                     onClick={() => handleSwitchRole('guest')}
-                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition disabled:cursor-wait disabled:opacity-60 ${
                         !auth?.user
                             ? 'bg-emerald-600 text-white shadow-xs'
                             : 'bg-white text-slate-700 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
@@ -77,8 +92,9 @@ export function RoleSwitcher() {
 
                 <button
                     type="button"
+                    disabled={isSwitching}
                     onClick={() => handleSwitchRole('marketing')}
-                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition disabled:cursor-wait disabled:opacity-60 ${
                         currentRole === 'marketing'
                             ? 'bg-amber-600 text-white shadow-xs'
                             : 'bg-white text-slate-700 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
@@ -91,8 +107,9 @@ export function RoleSwitcher() {
 
                 <button
                     type="button"
+                    disabled={isSwitching}
                     onClick={() => handleSwitchRole('admin')}
-                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition disabled:cursor-wait disabled:opacity-60 ${
                         currentRole === 'admin'
                             ? 'bg-blue-600 text-white shadow-xs'
                             : 'bg-white text-slate-700 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
@@ -105,8 +122,9 @@ export function RoleSwitcher() {
 
                 <button
                     type="button"
+                    disabled={isSwitching}
                     onClick={() => handleSwitchRole('owner')}
-                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition disabled:cursor-wait disabled:opacity-60 ${
                         currentRole === 'owner'
                             ? 'bg-purple-600 text-white shadow-xs'
                             : 'bg-white text-slate-700 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'

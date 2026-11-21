@@ -223,6 +223,7 @@ class GuestController extends Controller
 
         if ($user !== null) {
             Auth::login($user);
+            $request->session()->regenerate();
             $roleLabel = match ($user->role) {
                 'owner' => 'Owner / Direktur',
                 'marketing' => 'Marketing & Sales',

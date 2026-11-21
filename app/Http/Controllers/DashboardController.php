@@ -22,12 +22,20 @@ class DashboardController extends Controller
         /** @var User $user */
         $user = $request->user();
 
+        if ($user->isCustomer()) {
+            abort(403, 'Akses panel internal hanya untuk staf (Admin, Marketing, dan Owner).');
+        }
+
         if ($user->isOwner()) {
             return app(OwnerController::class)->dashboard($request);
         }
 
         if ($user->isMarketing()) {
             return app(MarketingController::class)->dashboard($request);
+        }
+
+        if (! $user->isAdmin()) {
+            abort(403, 'Peran akun Anda tidak memiliki akses ke dashboard.');
         }
 
         return app(AdminController::class)->dashboard($request);
@@ -44,8 +52,16 @@ class DashboardController extends Controller
         /** @var User $user */
         $user = $request->user();
 
+        if ($user->isCustomer()) {
+            abort(403, 'Akses panel internal hanya untuk staf (Admin, Marketing, dan Owner).');
+        }
+
         if ($user->isMarketing()) {
             return app(MarketingController::class)->bookings($request);
+        }
+
+        if (! $user->isAdmin() && ! $user->isOwner()) {
+            abort(403, 'Peran akun Anda tidak memiliki akses ke daftar pesanan.');
         }
 
         $cars = Car::query()->orderBy('name')->get();
@@ -82,10 +98,18 @@ class DashboardController extends Controller
         /** @var User $user */
         $user = $request->user();
 
+        if ($user->isCustomer()) {
+            abort(403, 'Akses panel internal hanya untuk staf (Admin, Marketing, dan Owner).');
+        }
+
         if ($user->isMarketing()) {
             return app(MarketingController::class)->fleet($request);
         }
 
-        return app(AdminController::class)->fleet();
+        if (! $user->isAdmin() && ! $user->isOwner()) {
+            abort(403, 'Peran akun Anda tidak memiliki akses ke manajemen armada.');
+        }
+
+        return app(AdminController::class)->fleet($request);
     }
 }

@@ -493,4 +493,145 @@ class RentalApplicationTest extends TestCase
         $this->assertSame('ongoing', $booking->status);
         $this->assertSame('rented', $car->fresh()?->status);
     }
+
+    public function test_switching_from_marketing_to_admin_renders_admin_fleet_page_with_no_store_headers(): void
+    {
+        // 1. Switch ke Marketing dan akses /fleet -> harus render fleet/marketing + header no-store
+        $this->post(route('switch.role'), ['role' => 'marketing'])
+            ->assertRedirect(route('dashboard'));
+        $this->assertSame('marketing', auth()->user()?->role);
+
+        $marketingFleetRes = $this->get(route('fleet.index'));
+        $marketingFleetRes->assertOk();
+        $this->assertSame('fleet/marketing', $marketingFleetRes->viewData('page')['component']);
+        $this->assertStringContainsString('no-store', (string) $marketingFleetRes->headers->get('Cache-Control'));
+
+        // 2. Switch dari Marketing ke Admin dan akses /fleet -> harus render fleet/index + auth user role admin + header no-store
+        $this->post(route('switch.role'), ['role' => 'admin'])
+            ->assertRedirect(route('dashboard'));
+        $this->assertSame('admin', auth()->user()?->role);
+
+        $adminFleetRes = $this->get(route('fleet.index'));
+        $adminFleetRes->assertOk();
+        $adminPage = $adminFleetRes->viewData('page');
+        $this->assertSame('fleet/index', $adminPage['component']);
+        $this->assertSame('admin', $adminPage['props']['auth']['user']['role']);
+        $this->assertStringContainsString('no-store', (string) $adminFleetRes->headers->get('Cache-Control'));
+
+        // 3. Switch kembali ke Marketing -> harus kembali ke fleet/marketing
+        $this->post(route('switch.role'), ['role' => 'marketing'])
+            ->assertRedirect(route('dashboard'));
+        $this->assertSame('marketing', auth()->user()?->role);
+
+        $backToMarketingRes = $this->get(route('fleet.index'));
+        $backToMarketingRes->assertOk();
+        $this->assertSame('fleet/marketing', $backToMarketingRes->viewData('page')['component']);
+    }
+
+    public function test_customer_role_cannot_access_internal_dashboard_fleet_or_admin_actions(): void
+    {
+        $this->get(route('home'));
+        $car = Car::query()->where('status', 'available')->firstOrFail();
+
+        $booking = Booking::query()->create([
+            'booking_code' => 'ELH-CUST-TEST',
+            'car_id' => $car->id,
+            'customer_name' => 'Pelanggan Biasa',
+            'customer_phone' => '081234567890',
+            'customer_address' => 'Subang',
+            'start_date' => '2026-11-20',
+            'end_date' => '2026-11-21',
+            'total_days' => 1,
+            'with_driver' => false,
+            'pickup_location' => 'Kantor',
+            'return_location' => 'Kantor',
+            'car_price_per_day' => 300000,
+            'driver_fee_total' => 0,
+            'total_price' => 300000,
+            'status' => 'waiting_admin',
+            'payment_status' => 'dp',
+            'payment_method' => 'transfer_bank',
+        ]);
+
+        $customer = User::factory()->create(['role' => 'customer']);
+        $this->actingAs($customer);
+
+        $this->get(route('dashboard'))->assertForbidden();
+        $this->get(route('fleet.index'))->assertForbidden();
+        $this->get(route('bookings.index'))->assertForbidden();
+
+        $this->post(route('fleet.store'), [
+            'name' => 'Mobil Customer',
+            'brand' => 'Toyota',
+            'category' => 'MPV',
+            'license_plate' => 'T 8888 CUS',
+            'year' => 2025,
+            'transmission' => 'Automatic',
+            'fuel_type' => 'Bensin',
+            'seats' => 7,
+            'price_per_day' => 400000,
+            'with_driver_price' => 150000,
+            'status' => 'available',
+        ])->assertForbidden();
+
+        $this->patch(route('bookings.admin.confirm', $booking))->assertForbidden();
+    }
+
+    public function test_owner_monthly_export_supports_numeric_month_and_year_query_params(): void
+    {
+        $this->get(route('home'));
+        $car = Car::query()->where('status', 'available')->firstOrFail();
+
+        Booking::query()->create([
+            'booking_code' => 'ELH-NOV-001',
+            'car_id' => $car->id,
+            'customer_name' => '=cmd|test',
+            'customer_phone' => '081211112222',
+            'customer_address' => 'Subang Kota',
+            'start_date' => '2026-11-15',
+            'end_date' => '2026-11-16',
+            'total_days' => 1,
+            'with_driver' => false,
+            'pickup_location' => 'Kantor',
+            'return_location' => 'Kantor',
+            'car_price_per_day' => 400000,
+            'driver_fee_total' => 0,
+            'total_price' => 400000,
+            'status' => 'confirmed',
+            'payment_status' => 'paid',
+            'payment_method' => 'transfer_bank',
+        ]);
+
+        Booking::query()->create([
+            'booking_code' => 'ELH-OCT-001',
+            'car_id' => $car->id,
+            'customer_name' => 'Penyewa Oktober',
+            'customer_phone' => '081233334444',
+            'customer_address' => 'Pagaden',
+            'start_date' => '2026-10-10',
+            'end_date' => '2026-10-11',
+            'total_days' => 1,
+            'with_driver' => false,
+            'pickup_location' => 'Kantor',
+            'return_location' => 'Kantor',
+            'car_price_per_day' => 400000,
+            'driver_fee_total' => 0,
+            'total_price' => 400000,
+            'status' => 'confirmed',
+            'payment_status' => 'paid',
+            'payment_method' => 'transfer_bank',
+        ]);
+
+        $owner = User::factory()->create(['role' => 'owner']);
+        $response = $this->actingAs($owner)->get(route('reports.monthly.export', [
+            'month' => '11',
+            'year' => '2026',
+        ]));
+
+        $response->assertOk();
+        $csvContent = $response->streamedContent();
+        $this->assertStringContainsString('ELH-NOV-001', $csvContent);
+        $this->assertStringContainsString("'=cmd|test", $csvContent);
+        $this->assertStringNotContainsString('ELH-OCT-001', $csvContent);
+    }
 }

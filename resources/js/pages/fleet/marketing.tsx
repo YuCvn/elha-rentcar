@@ -271,3 +271,12 @@ export default function MarketingFleet({ cars, stats }: MarketingFleetProps) {
         </>
     );
 }
+
+MarketingFleet.layout = {
+    breadcrumbs: [
+        {
+            title: 'Armada Tersedia',
+            href: '/fleet',
+        },
+    ],
+};

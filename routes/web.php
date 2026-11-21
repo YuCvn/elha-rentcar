@@ -5,6 +5,7 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\GuestController;
 use App\Http\Controllers\MarketingController;
 use App\Http\Controllers\OwnerController;
+use App\Http\Middleware\PreventAuthenticatedCaching;
 use Illuminate\Support\Facades\Route;
 
 // =========================================================================
@@ -14,7 +15,7 @@ Route::get('/', [GuestController::class, 'welcome'])->name('home');
 Route::post('/bookings/public', [GuestController::class, 'storeBooking'])->name('public.bookings.store');
 Route::post('/switch-role', [GuestController::class, 'switchRole'])->name('switch.role');
 
-Route::middleware(['auth', 'verified'])->group(function () {
+Route::middleware(['auth', 'verified', PreventAuthenticatedCaching::class])->group(function () {
     // Hub Utama Dashboard & Pesanan (Didelegasikan sesuai Role Pengguna)
     Route::get('dashboard', [DashboardController::class, 'index'])->name('dashboard');
     Route::get('bookings', [DashboardController::class, 'bookings'])->name('bookings.index');

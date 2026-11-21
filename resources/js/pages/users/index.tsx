@@ -14,6 +14,7 @@ import {
     X,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import InputError from '@/components/input-error';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -25,13 +26,14 @@ interface UsersPageProps {
     users: UserItem[];
     stats: {
         total: number;
-        admins: number;
-        owners: number;
+        owner: number;
+        admin: number;
         marketing: number;
     };
 }
 
 export default function UsersIndex({ users, stats }: UsersPageProps) {
+    const currentYear = new Date().getFullYear();
     const [search, setSearch] = useState('');
     const [roleFilter, setRoleFilter] = useState<string>('all');
     const [updatingUserId, setUpdatingUserId] = useState<number | null>(null);
@@ -40,9 +42,9 @@ export default function UsersIndex({ users, stats }: UsersPageProps) {
     const createForm = useForm({
         name: '',
         email: '',
-        phone: '0821-1533-2233',
+        phone: '',
         role: 'marketing',
-        password: 'password',
+        password: '',
     });
 
     const filteredUsers = useMemo(() => {
@@ -64,7 +66,7 @@ export default function UsersIndex({ users, stats }: UsersPageProps) {
             preserveScroll: true,
             onSuccess: () => {
                 setIsCreateModalOpen(false);
-                createForm.reset('name', 'email');
+                createForm.reset('name', 'email', 'phone', 'password');
             },
         });
     };
@@ -122,7 +124,9 @@ export default function UsersIndex({ users, stats }: UsersPageProps) {
                             variant="outline"
                             className="gap-1.5 border-emerald-500/40 text-emerald-700 dark:text-emerald-400"
                         >
-                            <a href="/reports/monthly-export?month=all&year=2026">
+                            <a
+                                href={`/reports/monthly-export?month=all&year=${currentYear}`}
+                            >
                                 <Download className="size-4" />
                                 <span>Download Rekap Bulanan (.CSV)</span>
                             </a>
@@ -163,7 +167,7 @@ export default function UsersIndex({ users, stats }: UsersPageProps) {
                             <Crown className="size-4 text-purple-600" />
                         </div>
                         <div className="mt-2 text-2xl font-bold tracking-tight text-purple-600 dark:text-purple-400">
-                            {stats.owners}
+                            {stats.owner}
                         </div>
                         <span className="text-[11px] text-muted-foreground">
                             Pemegang hak akses tertinggi
@@ -178,7 +182,7 @@ export default function UsersIndex({ users, stats }: UsersPageProps) {
                             <Shield className="size-4 text-blue-600" />
                         </div>
                         <div className="mt-2 text-2xl font-bold tracking-tight text-blue-600 dark:text-blue-400">
-                            {stats.admins}
+                            {stats.admin}
                         </div>
                         <span className="text-[11px] text-muted-foreground">
                             Konfirmasi pesanan & kelola armada
@@ -449,6 +453,7 @@ export default function UsersIndex({ users, stats }: UsersPageProps) {
                                     }
                                     placeholder="Contoh: Siska Marketing Subang"
                                 />
+                                <InputError message={createForm.errors.name} />
                             </div>
 
                             <div className="space-y-1.5">
@@ -468,6 +473,7 @@ export default function UsersIndex({ users, stats }: UsersPageProps) {
                                     }
                                     placeholder="siska@elha.co.id"
                                 />
+                                <InputError message={createForm.errors.email} />
                             </div>
 
                             <div className="space-y-1.5">
@@ -485,6 +491,7 @@ export default function UsersIndex({ users, stats }: UsersPageProps) {
                                     }
                                     placeholder="0821-xxxx-xxxx"
                                 />
+                                <InputError message={createForm.errors.phone} />
                             </div>
 
                             <div className="space-y-1.5">
@@ -508,10 +515,8 @@ export default function UsersIndex({ users, stats }: UsersPageProps) {
                                     <option value="admin">
                                         Admin Operasional
                                     </option>
-                                    <option value="owner">
-                                        Owner / Direktur
-                                    </option>
                                 </select>
+                                <InputError message={createForm.errors.role} />
                             </div>
 
                             <div className="space-y-1.5">
@@ -520,9 +525,10 @@ export default function UsersIndex({ users, stats }: UsersPageProps) {
                                 </Label>
                                 <Input
                                     id="new_password"
-                                    type="text"
+                                    type="password"
                                     required
-                                    minLength={6}
+                                    minLength={8}
+                                    placeholder="Minimal 8 karakter"
                                     value={createForm.data.password}
                                     onChange={(e) =>
                                         createForm.setData(
@@ -530,6 +536,9 @@ export default function UsersIndex({ users, stats }: UsersPageProps) {
                                             e.target.value,
                                         )
                                     }
+                                />
+                                <InputError
+                                    message={createForm.errors.password}
                                 />
                             </div>
 

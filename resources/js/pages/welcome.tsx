@@ -27,11 +27,12 @@ import {
     ZoomOut,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import InputError from '@/components/input-error';
+import { RoleSwitcher } from '@/components/role-switcher';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { RoleSwitcher } from '@/components/role-switcher';
 import {
     calculateDays,
     formatRupiah,
@@ -115,7 +116,15 @@ export default function Welcome({
         plate_option: 'free' as 'free' | 'specific',
     });
 
-    const categories = ['all', 'MPV', 'SUV', 'City Car', 'EV', 'Luxury'];
+    const categories = [
+        'all',
+        'MPV',
+        'SUV',
+        'City Car',
+        'Sedan',
+        'EV',
+        'Luxury',
+    ];
 
     // Kelompokkan armada berdasarkan model mobil unik (nama mobil) agar di katalog tidak muncul kartu duplikat
     const carGroups = useMemo<CarGroup[]>(() => {
@@ -1456,6 +1465,7 @@ export default function Welcome({
                             onSubmit={handleBookingSubmit}
                             className="mt-4 space-y-4"
                         >
+                            <InputError message={bookingForm.errors.car_id} />
                             {/* Preferensi Nomor Plat Kendaraan */}
                             <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/40">
                                 <div>
@@ -1728,6 +1738,11 @@ export default function Welcome({
                                         }
                                         placeholder="Masukkan nama lengkap Anda"
                                     />
+                                    <InputError
+                                        message={
+                                            bookingForm.errors.customer_name
+                                        }
+                                    />
                                 </div>
 
                                 <div className="space-y-1.5">
@@ -1764,6 +1779,11 @@ export default function Welcome({
                                     <span className="text-[11px] text-muted-foreground">
                                         Format: 08xx-xxxx-xxxx (10-14 digit)
                                     </span>
+                                    <InputError
+                                        message={
+                                            bookingForm.errors.customer_phone
+                                        }
+                                    />
                                 </div>
 
                                 <div className="space-y-1.5 sm:col-span-2">
@@ -1785,6 +1805,11 @@ export default function Welcome({
                                             )
                                         }
                                         placeholder="Contoh: Jl. Otto Iskandardinata No. 12, Kec. Subang, Kab. Subang"
+                                    />
+                                    <InputError
+                                        message={
+                                            bookingForm.errors.customer_address
+                                        }
                                     />
                                 </div>
 
@@ -1808,6 +1833,9 @@ export default function Welcome({
                                             className="pl-9"
                                         />
                                     </div>
+                                    <InputError
+                                        message={bookingForm.errors.start_date}
+                                    />
                                 </div>
 
                                 <div className="space-y-1.5">
@@ -1831,6 +1859,9 @@ export default function Welcome({
                                             className="pl-9"
                                         />
                                     </div>
+                                    <InputError
+                                        message={bookingForm.errors.end_date}
+                                    />
                                 </div>
 
                                 <div className="space-y-1.5">

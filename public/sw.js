@@ -1,4 +1,19 @@
-const CACHE_NAME = 'elha-rentcar-v1';
+const CACHE_NAME = 'elha-rentcar-v2';
+
+const DYNAMIC_PATH_PREFIXES = [
+    '/dashboard',
+    '/fleet',
+    '/bookings',
+    '/users',
+    '/settings',
+    '/switch-role',
+    '/login',
+    '/logout',
+    '/register',
+    '/api/',
+    '/android-guide',
+    '/reports/',
+];
 
 self.addEventListener('install', (event) => {
     self.skipWaiting();
@@ -26,6 +41,27 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
     if (event.request.method !== 'GET') {
+        return;
+    }
+
+    if (event.request.headers.get('X-Inertia')) {
+        return;
+    }
+
+    const url = new URL(event.request.url);
+    if (
+        url.origin !== self.location.origin ||
+        DYNAMIC_PATH_PREFIXES.some((prefix) => url.pathname.startsWith(prefix))
+    ) {
+        return;
+    }
+
+    const isStaticAsset =
+        url.pathname === '/manifest.json' ||
+        url.pathname === '/favicon.svg' ||
+        url.pathname.startsWith('/build/');
+
+    if (!isStaticAsset) {
         return;
     }
 

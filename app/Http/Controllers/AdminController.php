@@ -67,33 +67,6 @@ class AdminController extends Controller
     }
 
     /**
-     * Halaman Daftar Pesanan untuk Admin.
-     */
-    public function bookings(Request $request): Response
-    {
-        $cars = Car::query()->orderBy('name')->get();
-        $bookings = Booking::query()
-            ->with(['car', 'user'])
-            ->latest()
-            ->get();
-
-        return Inertia::render('bookings/index', [
-            'userRole' => 'admin',
-            'bookings' => $bookings,
-            'cars' => $cars,
-            'stats' => [
-                'total' => $bookings->count(),
-                'pending' => $bookings->where('status', 'pending')->count(),
-                'waiting_admin' => $bookings->where('status', 'waiting_admin')->count(),
-                'confirmed' => $bookings->where('status', 'confirmed')->count(),
-                'ongoing' => $bookings->where('status', 'ongoing')->count(),
-                'completed' => $bookings->where('status', 'completed')->count(),
-                'cancelled' => $bookings->where('status', 'cancelled')->count(),
-            ],
-        ]);
-    }
-
-    /**
      * Admin memeriksa kelengkapan KTP, SIM, KK, serta bukti bayar dari Marketing,
      * lalu menyetujui pesanan (status: confirmed).
      */
@@ -106,7 +79,7 @@ class AdminController extends Controller
             abort(403, 'Owner hanya memiliki akses melihat transaksi (Read-Only).');
         }
 
-        if ($user->isMarketing()) {
+        if (! $user->isAdmin()) {
             abort(403, 'Hanya Admin yang dapat mengonfirmasi pesanan.');
         }
 
@@ -138,8 +111,8 @@ class AdminController extends Controller
             abort(403, 'Owner hanya memiliki akses melihat transaksi (Read-Only).');
         }
 
-        if ($user->isMarketing()) {
-            abort(403, 'Marketing tidak memiliki izin untuk mengubah status operasional.');
+        if (! $user->isAdmin()) {
+            abort(403, 'Hanya Admin yang memiliki izin untuk mengubah status operasional.');
         }
 
         if (in_array($request->input('status'), ['pending', 'waiting_admin'], true)) {
@@ -218,6 +191,10 @@ class AdminController extends Controller
 
         if ($user->isOwner()) {
             abort(403, 'Owner hanya memiliki hak akses melihat transaksi (Read-Only).');
+        }
+
+        if (! $user->isAdmin() && ! $user->isMarketing()) {
+            abort(403, 'Hanya Admin atau Marketing yang dapat membuat pesanan manual.');
         }
 
         if ($request->has('customer_phone')) {
@@ -323,8 +300,8 @@ class AdminController extends Controller
             abort(403, 'Owner hanya memiliki hak akses melihat transaksi (Read-Only).');
         }
 
-        if ($user->isMarketing()) {
-            abort(403, 'Marketing tidak memiliki izin menghapus transaksi.');
+        if (! $user->isAdmin()) {
+            abort(403, 'Hanya Admin yang memiliki izin menghapus transaksi.');
         }
 
         if ($booking->checkIsLocked()) {
@@ -343,7 +320,7 @@ class AdminController extends Controller
     /**
      * Halaman Manajemen Armada Mobil (/fleet).
      */
-    public function fleet(): Response
+    public function fleet(Request $request): Response
     {
         $cars = Car::query()
             ->withCount('bookings')
@@ -351,6 +328,7 @@ class AdminController extends Controller
             ->get();
 
         return Inertia::render('fleet/index', [
+            'userRole' => $request->user()?->role ?? 'admin',
             'cars' => $cars,
             'stats' => [
                 'total' => $cars->count(),
@@ -369,8 +347,8 @@ class AdminController extends Controller
         /** @var User $user */
         $user = $request->user();
 
-        if ($user->isMarketing()) {
-            abort(403, 'Marketing tidak memiliki izin untuk menambah armada mobil.');
+        if (! $user->isAdmin() && ! $user->isOwner()) {
+            abort(403, 'Anda tidak memiliki izin untuk menambah armada mobil.');
         }
 
         /** @var array{
@@ -450,8 +428,8 @@ class AdminController extends Controller
         /** @var User $user */
         $user = $request->user();
 
-        if ($user->isMarketing()) {
-            abort(403, 'Marketing tidak memiliki izin untuk mengedit armada mobil.');
+        if (! $user->isAdmin() && ! $user->isOwner()) {
+            abort(403, 'Anda tidak memiliki izin untuk mengedit armada mobil.');
         }
 
         /** @var array{
@@ -527,8 +505,8 @@ class AdminController extends Controller
         /** @var User $user */
         $user = $request->user();
 
-        if ($user->isMarketing()) {
-            abort(403, 'Marketing tidak memiliki izin untuk mengubah status armada mobil.');
+        if (! $user->isAdmin() && ! $user->isOwner()) {
+            abort(403, 'Anda tidak memiliki izin untuk mengubah status armada mobil.');
         }
 
         /** @var array{status: string} $validated */
@@ -552,8 +530,8 @@ class AdminController extends Controller
         /** @var User $user */
         $user = $request->user();
 
-        if ($user->isMarketing()) {
-            abort(403, 'Marketing tidak memiliki izin untuk menghapus armada mobil.');
+        if (! $user->isAdmin() && ! $user->isOwner()) {
+            abort(403, 'Anda tidak memiliki izin untuk menghapus armada mobil.');
         }
 
         $name = $car->name;
@@ -571,7 +549,33 @@ class AdminController extends Controller
     public function androidGuide(): Response
     {
         return Inertia::render('android-guide', [
-            'apiEndpoints' => [],
+            'apiEndpoints' => [
+                [
+                    'method' => 'GET',
+                    'path' => '/api/v1/stats',
+                    'description' => 'Ringkasan total armada dan pesanan aktif untuk dashboard Android.',
+                ],
+                [
+                    'method' => 'GET',
+                    'path' => '/api/v1/cars',
+                    'description' => 'Daftar seluruh unit armada mobil (mendukung filter category, status, transmission).',
+                ],
+                [
+                    'method' => 'GET',
+                    'path' => '/api/v1/cars/{id}',
+                    'description' => 'Detail spesifikasi dan tarif satu unit armada berdasarkan ID.',
+                ],
+                [
+                    'method' => 'POST',
+                    'path' => '/api/v1/bookings',
+                    'description' => 'Membuat pesanan sewa mobil baru langsung dari aplikasi Android.',
+                ],
+                [
+                    'method' => 'GET',
+                    'path' => '/api/v1/bookings/lookup/{booking_code}',
+                    'description' => 'Melacak status pesanan berdasarkan kode booking (ELH-YYYYMM-XXXX).',
+                ],
+            ],
         ]);
     }
 }

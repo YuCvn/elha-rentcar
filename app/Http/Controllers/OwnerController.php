@@ -206,6 +206,19 @@ class OwnerController extends Controller
     }
 
     /**
+     * Mencegah CSV/Excel Formula Injection pada kolom teks input pengguna.
+     */
+    private function sanitizeCsvCell(string|int|float|null $value): string
+    {
+        $text = (string) ($value ?? '');
+        if ($text !== '' && in_array($text[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+            return "'".$text;
+        }
+
+        return $text;
+    }
+
+    /**
      * Owner mendownload file rekap transaksi bulanan (.csv / Excel-ready).
      */
     public function exportMonthlyReport(Request $request): StreamedResponse
@@ -227,7 +240,17 @@ class OwnerController extends Controller
             }
             $periodLabel = "Bulan {$month}";
             $filename = "rekap-transaksi-elha-{$month}.csv";
-        } elseif ($year !== 'all' && is_numeric($year)) {
+        } elseif ($month !== 'all' && ctype_digit($month) && (int) $month >= 1 && (int) $month <= 12) {
+            $resolvedYear = ctype_digit($year) ? (int) $year : (int) now()->format('Y');
+            $carbonMonth = Carbon::createFromDate($resolvedYear, (int) $month, 1);
+            $query->whereBetween('start_date', [
+                $carbonMonth->copy()->startOfMonth()->toDateString(),
+                $carbonMonth->copy()->endOfMonth()->toDateString(),
+            ]);
+            $ym = sprintf('%04d-%02d', $resolvedYear, (int) $month);
+            $periodLabel = "Bulan {$ym}";
+            $filename = "rekap-transaksi-elha-{$ym}.csv";
+        } elseif ($year !== 'all' && ctype_digit($year)) {
             $query->whereYear('start_date', (int) $year);
             $periodLabel = "Tahun {$year}";
             $filename = "rekap-transaksi-elha-{$year}.csv";
@@ -295,24 +318,24 @@ class OwnerController extends Controller
                     $no++,
                     $b->booking_code,
                     $b->created_at ? $b->created_at->format('Y-m-d H:i') : '-',
-                    $b->customer_name,
-                    $b->customer_phone,
-                    $b->customer_address ?? '-',
-                    $b->customer_ktp_number ?? $b->customer_identity_number ?? '-',
-                    $b->customer_sim_number ?? '-',
-                    $b->customer_kk_number ?? '-',
-                    $b->car ? $b->car->name : '-',
-                    $b->car ? $b->car->license_plate : '-',
+                    $this->sanitizeCsvCell($b->customer_name),
+                    $this->sanitizeCsvCell($b->customer_phone),
+                    $this->sanitizeCsvCell($b->customer_address ?? '-'),
+                    $this->sanitizeCsvCell($b->customer_ktp_number ?? $b->customer_identity_number ?? '-'),
+                    $this->sanitizeCsvCell($b->customer_sim_number ?? '-'),
+                    $this->sanitizeCsvCell($b->customer_kk_number ?? '-'),
+                    $this->sanitizeCsvCell($b->car ? $b->car->name : '-'),
+                    $this->sanitizeCsvCell($b->car ? $b->car->license_plate : '-'),
                     $b->start_date->format('Y-m-d'),
                     $b->end_date->format('Y-m-d'),
                     $b->total_days,
                     $b->with_driver ? 'Dengan Sopir' : 'Lepas Kunci',
-                    $b->pickup_location,
+                    $this->sanitizeCsvCell($b->pickup_location),
                     strtoupper($b->payment_method),
                     strtoupper($b->payment_status),
                     strtoupper($b->status),
                     $b->total_price,
-                    $b->marketing_notes ?? $b->notes ?? '-',
+                    $this->sanitizeCsvCell($b->marketing_notes ?? $b->notes ?? '-'),
                 ]);
             }
 

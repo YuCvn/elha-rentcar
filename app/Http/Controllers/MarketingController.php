@@ -139,6 +139,10 @@ class MarketingController extends Controller
             abort(403, 'Owner hanya memiliki akses melihat transaksi (Read-Only).');
         }
 
+        if (! $currentUser->isMarketing() && ! $currentUser->isAdmin()) {
+            abort(403, 'Hanya Marketing atau Admin yang dapat memverifikasi pesanan.');
+        }
+
         if ($booking->checkIsLocked()) {
             abort(403, 'Transaksi ini sudah dikonfirmasi Admin dan lunas, tidak dapat diubah lagi.');
         }
@@ -256,109 +260,6 @@ class MarketingController extends Controller
         return back()->with('toast', [
             'type' => 'success',
             'message' => "Laporan pesanan {$booking->booking_code} ({$paymentLabel}) berhasil disimpan dan diteruskan ke Admin untuk dikonfirmasi!",
-        ]);
-    }
-
-    /**
-     * Marketing membuat pesanan transaksi baru secara manual.
-     * Otomatis terikat pada user_id marketing yang sedang login.
-     */
-    public function storeBooking(Request $request): RedirectResponse
-    {
-        /** @var User $currentUser */
-        $currentUser = $request->user();
-
-        if ($currentUser->isOwner()) {
-            abort(403, 'Owner hanya memiliki akses melihat transaksi (Read-Only).');
-        }
-
-        if ($request->has('customer_phone')) {
-            $cleanPhone = preg_replace('/[\s\-]/', '', (string) $request->input('customer_phone'));
-            $request->merge(['customer_phone' => $cleanPhone]);
-        }
-        if ($request->has('customer_identity_number') && $request->input('customer_identity_number') !== null) {
-            $cleanKtp = preg_replace('/\D/', '', (string) $request->input('customer_identity_number'));
-            $request->merge(['customer_identity_number' => $cleanKtp]);
-        }
-
-        /** @var array{
-         *   car_id: int,
-         *   customer_name: string,
-         *   customer_phone: string,
-         *   customer_email?: string|null,
-         *   customer_address?: string|null,
-         *   customer_identity_number?: string|null,
-         *   start_date: string,
-         *   end_date: string,
-         *   with_driver?: bool,
-         *   pickup_location?: string|null,
-         *   return_location?: string|null,
-         *   payment_method?: string|null,
-         *   notes?: string|null
-         * } $validated
-         */
-        $validated = $request->validate([
-            'car_id' => ['required', 'integer', 'exists:cars,id'],
-            'customer_name' => ['required', 'string', 'min:3', 'max:120'],
-            'customer_phone' => ['required', 'string', 'regex:/^(?:\+62|62|0)8[0-9]{8,12}$/'],
-            'customer_email' => ['nullable', 'email', 'max:120'],
-            'customer_address' => ['nullable', 'string', 'min:5', 'max:500'],
-            'customer_identity_number' => ['nullable', 'string', 'regex:/^[0-9]{16}$/'],
-            'start_date' => ['required', 'date'],
-            'end_date' => ['required', 'date', 'after_or_equal:start_date'],
-            'with_driver' => ['nullable', 'boolean'],
-            'pickup_location' => ['nullable', 'string', 'max:200'],
-            'return_location' => ['nullable', 'string', 'max:200'],
-            'payment_method' => ['nullable', 'string', Rule::in(['qris', 'transfer_bank', 'ewallet', 'cash'])],
-            'notes' => ['nullable', 'string', 'max:500'],
-        ], [
-            'customer_name.min' => 'Nama lengkap minimal 3 karakter.',
-            'customer_phone.regex' => 'Nomor WhatsApp tidak valid. Gunakan nomor Indonesia diawali 08 atau +628 (10-14 digit angka).',
-            'customer_identity_number.regex' => 'Nomor Identitas NIK KTP harus tepat 16 digit angka.',
-            'customer_address.min' => 'Alamat lengkap domisili minimal 5 karakter.',
-        ]);
-
-        /** @var Car $car */
-        $car = Car::query()->findOrFail((int) $validated['car_id']);
-
-        $startDate = Carbon::parse($validated['start_date'])->startOfDay();
-        $endDate = Carbon::parse($validated['end_date'])->startOfDay();
-        $daysDiff = (int) $startDate->diffInDays($endDate);
-        $totalDays = max(1, $daysDiff);
-
-        $withDriver = (bool) ($validated['with_driver'] ?? false);
-        $driverFeeTotal = $withDriver ? ($car->with_driver_price * $totalDays) : 0;
-        $totalPrice = ($car->price_per_day * $totalDays) + $driverFeeTotal;
-
-        $bookingCode = 'ELH-'.now()->format('Ym').'-'.strtoupper(Str::random(4));
-
-        $booking = Booking::query()->create([
-            'booking_code' => $bookingCode,
-            'user_id' => $currentUser->id,
-            'car_id' => $car->id,
-            'customer_name' => $validated['customer_name'],
-            'customer_phone' => $validated['customer_phone'],
-            'customer_email' => $validated['customer_email'] ?? null,
-            'customer_address' => $validated['customer_address'] ?? null,
-            'customer_identity_number' => $validated['customer_identity_number'] ?? null,
-            'start_date' => $startDate->toDateString(),
-            'end_date' => $endDate->toDateString(),
-            'total_days' => $totalDays,
-            'with_driver' => $withDriver,
-            'pickup_location' => ! empty($validated['pickup_location']) ? $validated['pickup_location'] : 'Kantor Elha Rent Car Subang',
-            'return_location' => ! empty($validated['return_location']) ? $validated['return_location'] : 'Kantor Elha Rent Car Subang',
-            'car_price_per_day' => $car->price_per_day,
-            'driver_fee_total' => $driverFeeTotal,
-            'total_price' => $totalPrice,
-            'status' => 'pending',
-            'payment_status' => 'unpaid',
-            'payment_method' => $validated['payment_method'] ?? 'transfer_bank',
-            'notes' => $validated['notes'] ?? null,
-        ]);
-
-        return back()->with('toast', [
-            'type' => 'success',
-            'message' => "Pesanan {$booking->booking_code} berhasil dibuat oleh Marketing ({$currentUser->name})!",
         ]);
     }
 
