@@ -69,7 +69,13 @@ export function WorkflowBastSection({
     const [penaltyFee, setPenaltyFee] = useState<string>(
         booking.penalty_fee ? String(booking.penalty_fee) : '0',
     );
-    const [penaltyPaid, setPenaltyPaid] = useState<boolean>(false);
+    const [penaltyPaid, setPenaltyPaid] = useState<boolean>(() =>
+        Boolean(
+            (booking.penalty_fee ?? 0) > 0 &&
+            booking.payment_status === 'paid' &&
+            (booking.paid_amount ?? 0) >= booking.total_price,
+        ),
+    );
     const [handoverNotes, setHandoverNotes] = useState<string>(
         booking.handover_notes ?? '',
     );
@@ -132,13 +138,14 @@ export function WorkflowBastSection({
                 forceFormData: true,
                 preserveScroll: true,
                 onSuccess: () => {
-                    setIsSaving(false);
                     if (targetStatus && onSuccess) {
                         onSuccess();
                     }
                 },
                 onError: (serverErrors) => {
                     setErrors(serverErrors);
+                },
+                onFinish: () => {
                     setIsSaving(false);
                 },
             },

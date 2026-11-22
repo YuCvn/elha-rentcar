@@ -62,6 +62,10 @@ class BookingPolicy
             return Response::deny('Transaksi ini sudah dikonfirmasi dan lunas sehingga dikunci untuk mencegah manipulasi.');
         }
 
+        if (! in_array($booking->status, ['pending', 'waiting_admin'], true)) {
+            return Response::deny('Verifikasi pesanan hanya dapat dilakukan pada pesanan berstatus Pesanan Baru atau Menunggu Konfirmasi Admin.');
+        }
+
         return Response::allow();
     }
 
@@ -100,6 +104,10 @@ class BookingPolicy
 
         if ($booking->checkIsLocked()) {
             return Response::deny('Transaksi yang sudah dikonfirmasi dan lunas dikunci permanen dan tidak boleh dihapus.');
+        }
+
+        if (in_array($booking->status, ['ongoing', 'completed'], true)) {
+            return Response::deny('Transaksi yang sedang berjalan (ongoing) atau sudah selesai (completed) tidak dapat dihapus demi menjaga integritas riwayat & keuangan.');
         }
 
         return Response::allow();

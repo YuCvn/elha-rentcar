@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -48,6 +49,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
     'rating',
     'total_trips',
 ])]
+#[Hidden(['active_license_plate'])]
 class Car extends Model
 {
     use SoftDeletes;

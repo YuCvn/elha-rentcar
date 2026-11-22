@@ -17,11 +17,11 @@ interface OwnerDashboardSectionProps {
     exportMonth: string;
     exportYear: string;
     exportTemplate: 'detailed' | 'financial';
-    exportFormat: 'excel' | 'standard';
+    exportFormat: 'xlsx' | 'excel' | 'standard';
     onExportMonthChange: (month: string) => void;
     onExportYearChange: (year: string) => void;
     onExportTemplateChange: (template: 'detailed' | 'financial') => void;
-    onExportFormatChange: (format: 'excel' | 'standard') => void;
+    onExportFormatChange: (format: 'xlsx' | 'excel' | 'standard') => void;
 }
 
 export function OwnerDashboardSection({
@@ -36,6 +36,20 @@ export function OwnerDashboardSection({
     onExportFormatChange,
 }: OwnerDashboardSectionProps) {
     const theme = getRoleTheme('owner');
+    const currentYear = new Date().getFullYear();
+    const parsedExportYear = Number.parseInt(exportYear, 10);
+    const maxYear = Math.max(
+        currentYear + 1,
+        Number.isFinite(parsedExportYear) ? parsedExportYear : currentYear,
+    );
+    const minYear = Math.min(
+        2025,
+        Number.isFinite(parsedExportYear) ? parsedExportYear : 2025,
+    );
+    const yearOptions: number[] = [];
+    for (let yr = maxYear; yr >= minYear; yr -= 1) {
+        yearOptions.push(yr);
+    }
 
     return (
         <>
@@ -47,7 +61,8 @@ export function OwnerDashboardSection({
                             Rekap Transaksi Bulanan
                         </h2>
                         <p className="text-xs text-muted-foreground sm:text-sm">
-                            Unduh laporan transaksi dalam format CSV.
+                            Unduh laporan transaksi rapi siap cetak dalam format
+                            Excel (.xlsx) atau CSV.
                         </p>
                     </div>
 
@@ -75,12 +90,16 @@ export function OwnerDashboardSection({
                         </select>
 
                         <select
+                            aria-label="Tahun Laporan"
                             value={exportYear}
                             onChange={(e) => onExportYearChange(e.target.value)}
                             className="h-9 rounded-lg border border-border bg-background px-3 text-xs font-medium"
                         >
-                            <option value="2026">Tahun 2026</option>
-                            <option value="2025">Tahun 2025</option>
+                            {yearOptions.map((yr) => (
+                                <option key={yr} value={String(yr)}>
+                                    Tahun {yr}
+                                </option>
+                            ))}
                         </select>
 
                         <select
@@ -100,18 +119,22 @@ export function OwnerDashboardSection({
                         </select>
 
                         <select
-                            aria-label="Format Pemisah CSV"
+                            aria-label="Format File Laporan"
                             value={exportFormat}
                             onChange={(e) =>
                                 onExportFormatChange(
-                                    e.target.value as 'excel' | 'standard',
+                                    e.target.value as
+                                        | 'xlsx'
+                                        | 'excel'
+                                        | 'standard',
                                 )
                             }
                             className="h-9 rounded-lg border border-border bg-background px-3 text-xs font-medium"
                         >
-                            <option value="excel">Excel (Rapi)</option>
+                            <option value="xlsx">Excel (.xlsx - Rapi)</option>
+                            <option value="excel">CSV Excel (;)</option>
                             <option value="standard">
-                                Google Sheets (CSV)
+                                CSV Google Sheets (,)
                             </option>
                         </select>
 
@@ -123,7 +146,11 @@ export function OwnerDashboardSection({
                                 href={`/reports/monthly-export?month=${exportMonth}&year=${exportYear}&template=${exportTemplate}&format=${exportFormat}`}
                             >
                                 <FileSpreadsheet className="size-4" />
-                                <span>Download CSV</span>
+                                <span>
+                                    {exportFormat === 'xlsx'
+                                        ? 'Download Excel (.xlsx)'
+                                        : 'Download CSV'}
+                                </span>
                             </a>
                         </Button>
 

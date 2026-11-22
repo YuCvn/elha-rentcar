@@ -14,6 +14,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PaginationBar } from '@/components/ui/pagination-bar';
+import { useSyncedSearch } from '@/hooks/use-synced-search';
 import { formatRupiah } from '@/lib/rental-utils';
 import { getRoleTheme } from '@/lib/role-theme';
 import type { Car, PaginationMeta } from '@/types/rental';
@@ -42,6 +43,10 @@ export default function MarketingFleet({
     const [search, setSearch] = useState(filters?.search ?? '');
     const categoryFilter = filters?.category ?? 'all';
     const searchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const { markSearchVisitStart, markSearchVisitFinish } = useSyncedSearch(
+        setSearch,
+        searchTimeoutRef,
+    );
 
     useEffect(() => {
         return () => {
@@ -68,10 +73,12 @@ export default function MarketingFleet({
             params.category = nextCategory;
         }
 
+        markSearchVisitStart();
         router.get('/fleet', params, {
             preserveState: true,
             preserveScroll: true,
             replace: true,
+            onFinish: markSearchVisitFinish,
         });
     };
 

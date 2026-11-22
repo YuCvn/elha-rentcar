@@ -39,9 +39,9 @@ export default function Dashboard({
     const [exportTemplate, setExportTemplate] = useState<
         'detailed' | 'financial'
     >('detailed');
-    const [exportFormat, setExportFormat] = useState<'excel' | 'standard'>(
-        'excel',
-    );
+    const [exportFormat, setExportFormat] = useState<
+        'xlsx' | 'excel' | 'standard'
+    >('xlsx');
 
     const handleQuickAdminConfirm = (bookingId: number) => {
         if (userRole === 'owner') {

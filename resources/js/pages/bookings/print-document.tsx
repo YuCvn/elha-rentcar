@@ -49,14 +49,45 @@ export default function PrintDocumentPage({
     const penaltyFee = booking.penalty_fee || 0;
     const totalPrice = booking.total_price;
     const paidAmount =
-        booking.paid_amount && booking.paid_amount > 0
-            ? booking.paid_amount
-            : booking.payment_status === 'paid'
-              ? totalPrice
-              : booking.payment_status === 'dp'
-                ? booking.dp_amount || Math.round(totalPrice * 0.5)
-                : 0;
+        booking.payment_status === 'unpaid' ||
+        booking.payment_status === 'refunded'
+            ? 0
+            : booking.paid_amount && booking.paid_amount > 0
+              ? booking.paid_amount
+              : booking.payment_status === 'paid'
+                ? totalPrice
+                : booking.payment_status === 'dp'
+                  ? booking.dp_amount || Math.round(totalPrice * 0.5)
+                  : 0;
     const remainingBalance = Math.max(0, totalPrice - paidAmount);
+
+    const isCancelledBooking = booking.status === 'cancelled';
+    const isNonCashReceipt =
+        isCancelledBooking ||
+        booking.payment_status === 'unpaid' ||
+        booking.payment_status === 'refunded';
+
+    const receiptPurpose =
+        isCancelledBooking && booking.payment_status === 'refunded'
+            ? 'Pengembalian Dana (Refund)'
+            : isCancelledBooking
+              ? 'Arsip Pembatalan'
+              : booking.payment_status === 'paid'
+                ? 'Pelunasan 100%'
+                : booking.payment_status === 'dp'
+                  ? 'Pembayaran Uang Muka (DP)'
+                  : 'Tagihan (Belum Dibayar)';
+
+    const receiptBillingStatus =
+        isCancelledBooking && booking.payment_status === 'refunded'
+            ? 'DIBATALKAN — DANA DIKEMBALIKAN (REFUND)'
+            : isCancelledBooking
+              ? 'DIBATALKAN'
+              : booking.payment_status === 'paid'
+                ? 'LUNAS'
+                : booking.payment_status === 'dp'
+                  ? `SUDAH DP (Sisa Pelunasan: ${formatRupiah(remainingBalance)})`
+                  : `BELUM DIBAYAR (Total Tagihan: ${formatRupiah(totalPrice)})`;
 
     const statusBadge = getBookingStatusBadge(booking.status);
     const paymentBadge = getPaymentStatusBadge(booking.payment_status);
@@ -401,6 +432,14 @@ export default function PrintDocumentPage({
                     {/* 2. TAMPILAN KWITANSI PEMBAYARAN */}
                     {activeTab === 'receipt' && (
                         <div className="mt-6 space-y-6">
+                            {isNonCashReceipt && (
+                                <div className="rounded-lg border border-amber-400 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900">
+                                    Catatan Arsip: Dokumen ini bukan tanda
+                                    terima pembayaran sah karena pesanan
+                                    berstatus dibatalkan, belum dibayar, atau
+                                    sudah dikembalikan (refund).
+                                </div>
+                            )}
                             <div className="rounded-xl border-2 border-slate-900 p-6 text-xs">
                                 <div className="grid gap-3 sm:grid-cols-3">
                                     <div className="font-semibold text-slate-500">
@@ -422,10 +461,7 @@ export default function PrintDocumentPage({
                                         Untuk Pembayaran
                                     </div>
                                     <div className="sm:col-span-2">
-                                        {booking.payment_status === 'paid'
-                                            ? 'Pelunasan 100%'
-                                            : 'Pembayaran Uang Muka (DP)'}{' '}
-                                        Sewa Kendaraan{' '}
+                                        {receiptPurpose} Sewa Kendaraan{' '}
                                         <strong>
                                             {booking.car?.name} (
                                             {booking.car?.license_plate})
@@ -450,7 +486,13 @@ export default function PrintDocumentPage({
                                     <div className="font-semibold text-slate-500">
                                         Nominal Diterima
                                     </div>
-                                    <div className="text-lg font-black text-emerald-700 sm:col-span-2">
+                                    <div
+                                        className={`text-lg font-black sm:col-span-2 ${
+                                            isNonCashReceipt
+                                                ? 'text-rose-700'
+                                                : 'text-emerald-700'
+                                        }`}
+                                    >
                                         {formatRupiah(paidAmount)}
                                     </div>
 
@@ -458,9 +500,7 @@ export default function PrintDocumentPage({
                                         Status Tagihan
                                     </div>
                                     <div className="font-bold sm:col-span-2">
-                                        {booking.payment_status === 'paid'
-                                            ? 'LUNAS'
-                                            : `SUDAH DP (Sisa Pelunasan: ${formatRupiah(remainingBalance)})`}
+                                        {receiptBillingStatus}
                                     </div>
                                 </div>
                             </div>

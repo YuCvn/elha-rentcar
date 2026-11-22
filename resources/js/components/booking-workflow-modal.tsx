@@ -55,8 +55,14 @@ export function BookingWorkflowModal({
         currentUserId !== undefined &&
         booking.user_id !== currentUserId;
 
+    const canVerifyStatus =
+        booking.status === 'pending' || booking.status === 'waiting_admin';
     const canEdit =
-        !isLocked && !isOwnerRole && !isReadOnly && !isDifferentMarketing;
+        !isLocked &&
+        !isOwnerRole &&
+        !isReadOnly &&
+        !isDifferentMarketing &&
+        canVerifyStatus;
 
     const [selectedCarId, setSelectedCarId] = useState<number>(booking.car_id);
     const [ktpNumber, setKtpNumber] = useState(
@@ -198,11 +204,12 @@ export function BookingWorkflowModal({
                 forceFormData: true,
                 preserveScroll: true,
                 onSuccess: () => {
-                    setIsSubmitting(false);
                     onClose();
                 },
                 onError: (errors) => {
                     setFieldErrors(errors);
+                },
+                onFinish: () => {
                     setIsSubmitting(false);
                 },
             },
@@ -217,10 +224,9 @@ export function BookingWorkflowModal({
             {
                 preserveScroll: true,
                 onSuccess: () => {
-                    setIsSubmitting(false);
                     onClose();
                 },
-                onError: () => {
+                onFinish: () => {
                     setIsSubmitting(false);
                 },
             },
@@ -242,10 +248,9 @@ export function BookingWorkflowModal({
             {
                 preserveScroll: true,
                 onSuccess: () => {
-                    setIsSubmitting(false);
                     onClose();
                 },
-                onError: () => {
+                onFinish: () => {
                     setIsSubmitting(false);
                 },
             },
@@ -273,10 +278,9 @@ export function BookingWorkflowModal({
             {
                 preserveScroll: true,
                 onSuccess: () => {
-                    setIsSubmitting(false);
                     onClose();
                 },
-                onError: () => {
+                onFinish: () => {
                     setIsSubmitting(false);
                 },
             },
@@ -311,7 +315,7 @@ export function BookingWorkflowModal({
                         </Badge>
                     </div>
                     <DialogTitle className="mt-1 text-xl font-bold">
-                        {userRole === 'marketing'
+                        {userRole === 'marketing' && canEdit
                             ? 'Verifikasi Pesanan'
                             : 'Detail Pesanan'}
                     </DialogTitle>
@@ -380,7 +384,12 @@ export function BookingWorkflowModal({
                         withDriver={withDriver}
                         driverRate={driverRate}
                         errors={fieldErrors}
-                        onChangeStartDate={setStartDate}
+                        onChangeStartDate={(nextStart) => {
+                            setStartDate(nextStart);
+                            if (nextStart && endDate && nextStart > endDate) {
+                                setEndDate(nextStart);
+                            }
+                        }}
                         onChangeEndDate={setEndDate}
                         onChangePickupTime={setPickupTime}
                         onChangeReturnTime={setReturnTime}

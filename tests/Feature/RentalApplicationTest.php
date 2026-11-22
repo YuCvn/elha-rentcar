@@ -11,7 +11,9 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use SimpleXMLElement;
 use Tests\TestCase;
+use ZipArchive;
 
 class RentalApplicationTest extends TestCase
 {
@@ -1956,5 +1958,499 @@ class RentalApplicationTest extends TestCase
         $fleetProps = $fleetArchiveRes->viewData('page')['props'];
         $this->assertCount(1, $fleetProps['cars']);
         $this->assertSame($archivedCar->id, $fleetProps['cars'][0]['id']);
+    }
+
+    public function test_owner_xlsx_export_generates_valid_styled_excel_workbook_for_detailed_and_financial_templates(): void
+    {
+        $this->get(route('home'));
+        $car = Car::query()->where('status', 'available')->firstOrFail();
+
+        $owner = User::factory()->create(['role' => 'owner', 'name' => 'H. Elha']);
+        $marketing = User::factory()->create(['role' => 'marketing', 'name' => 'Rian Marketing']);
+
+        Booking::query()->create([
+            'booking_code' => 'ELH-XLSX-001',
+            'user_id' => $marketing->id,
+            'car_id' => $car->id,
+            'customer_name' => '=cmd|test',
+            'customer_phone' => '081234567890',
+            'customer_address' => 'Jl. Kosar Subang',
+            'customer_ktp_number' => '3213011505900001',
+            'customer_sim_number' => '900513210099',
+            'customer_kk_number' => '3213010101150002',
+            'start_date' => '2026-11-10',
+            'end_date' => '2026-11-14',
+            'total_days' => 4,
+            'with_driver' => true,
+            'pickup_location' => 'Pool Subang',
+            'return_location' => 'Pool Subang',
+            'car_price_per_day' => 275000,
+            'driver_fee_total' => 600000,
+            'total_price' => 1700000,
+            'paid_amount' => 1700000,
+            'status' => 'completed',
+            'payment_status' => 'paid',
+            'payment_method' => 'transfer_bank',
+            'confirmed_by_admin_at' => now(),
+        ]);
+
+        Booking::query()->create([
+            'booking_code' => 'ELH-XLSX-CANCEL',
+            'user_id' => $marketing->id,
+            'car_id' => $car->id,
+            'customer_name' => 'Batal Sewa',
+            'customer_phone' => '081399998888',
+            'customer_address' => 'Subang',
+            'start_date' => '2026-11-15',
+            'end_date' => '2026-11-16',
+            'total_days' => 1,
+            'with_driver' => false,
+            'pickup_location' => 'Pool Subang',
+            'return_location' => 'Pool Subang',
+            'car_price_per_day' => 400000,
+            'driver_fee_total' => 0,
+            'total_price' => 400000,
+            'status' => 'cancelled',
+            'payment_status' => 'refunded',
+            'payment_method' => 'qris',
+        ]);
+
+        // 1. Uji template 'detailed' format 'xlsx'
+        $detailedRes = $this->actingAs($owner)->get(route('reports.monthly.export', [
+            'month' => '11',
+            'year' => '2026',
+            'template' => 'detailed',
+            'format' => 'xlsx',
+        ]));
+        $detailedRes->assertOk();
+        $this->assertSame(
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            (string) $detailedRes->headers->get('Content-Type'),
+        );
+        $this->assertStringContainsString(
+            'rekap-lengkap-elha-2026-11.xlsx',
+            (string) $detailedRes->headers->get('Content-Disposition'),
+        );
+
+        $detailedBytes = $detailedRes->streamedContent();
+        $tmpPath = tempnam(sys_get_temp_dir(), 'test_xlsx_');
+        $this->assertNotFalse($tmpPath);
+
+        try {
+            file_put_contents($tmpPath, $detailedBytes);
+            $zip = new ZipArchive;
+            $this->assertTrue($zip->open($tmpPath) === true);
+
+            foreach (['[Content_Types].xml', '_rels/.rels', 'xl/workbook.xml', 'xl/_rels/workbook.xml.rels', 'xl/styles.xml', 'xl/worksheets/sheet1.xml'] as $entry) {
+                $this->assertNotFalse($zip->locateName($entry), "OOXML entry {$entry} missing");
+            }
+
+            $stylesXml = $zip->getFromName('xl/styles.xml');
+            $sheetXml = $zip->getFromName('xl/worksheets/sheet1.xml');
+            $zip->close();
+
+            $this->assertIsString($stylesXml);
+            $this->assertIsString($sheetXml);
+
+            $parsedStyles = simplexml_load_string($stylesXml);
+            $parsedSheet = simplexml_load_string($sheetXml);
+            $this->assertInstanceOf(SimpleXMLElement::class, $parsedStyles);
+            $this->assertInstanceOf(SimpleXMLElement::class, $parsedSheet);
+
+            $this->assertStringContainsString('Rp ', $stylesXml);
+            $this->assertStringContainsString('<cols>', $sheetXml);
+            $this->assertStringContainsString('<autoFilter ', $sheetXml);
+            $this->assertStringContainsString('<mergeCells ', $sheetXml);
+            $this->assertStringContainsString('ELHA RENT CAR SUBANG', $sheetXml);
+            $this->assertStringContainsString('RINGKASAN EKSEKUTIF PERIODE', $sheetXml);
+            $this->assertStringContainsString('ELH-XLSX-001', $sheetXml);
+            $this->assertStringContainsString('0812-3456-7890', $sheetXml);
+            $this->assertStringContainsString('3213 0115 0590 0001', $sheetXml);
+            $this->assertStringContainsString("'=cmd|test", $sheetXml);
+            $this->assertStringContainsString('TOTAL (NON-BATAL)', $sheetXml);
+            $this->assertStringContainsString('<v>1700000</v>', $sheetXml);
+        } finally {
+            @unlink($tmpPath);
+        }
+
+        // 2. Uji template 'financial' format 'xlsx'
+        $financialRes = $this->actingAs($owner)->get(route('reports.monthly.export', [
+            'month' => '2026-11',
+            'template' => 'financial',
+            'format' => 'xlsx',
+        ]));
+        $financialRes->assertOk();
+        $this->assertStringContainsString(
+            'ringkasan-keuangan-elha-2026-11.xlsx',
+            (string) $financialRes->headers->get('Content-Disposition'),
+        );
+
+        $tmpFinancial = tempnam(sys_get_temp_dir(), 'test_fin_xlsx_');
+        $this->assertNotFalse($tmpFinancial);
+
+        try {
+            file_put_contents($tmpFinancial, $financialRes->streamedContent());
+            $zipFin = new ZipArchive;
+            $this->assertTrue($zipFin->open($tmpFinancial) === true);
+            $finSheetXml = $zipFin->getFromName('xl/worksheets/sheet1.xml');
+            $zipFin->close();
+
+            $this->assertIsString($finSheetXml);
+            $this->assertInstanceOf(SimpleXMLElement::class, simplexml_load_string($finSheetXml));
+            $this->assertStringContainsString('Ringkasan Keuangan (Akuntansi)', $finSheetXml);
+            $this->assertStringNotContainsString('NIK KTP', $finSheetXml);
+            $this->assertStringContainsString('ELH-XLSX-001', $finSheetXml);
+        } finally {
+            @unlink($tmpFinancial);
+        }
+    }
+
+    public function test_verify_booking_rejects_confirmed_completed_and_cancelled_bookings(): void
+    {
+        $this->get(route('home'));
+        $car = Car::query()->where('status', 'available')->firstOrFail();
+
+        $marketing = User::factory()->create(['role' => 'marketing']);
+
+        $validPayload = [
+            'car_id' => $car->id,
+            'customer_ktp_number' => '3213011505900001',
+            'customer_sim_number' => '900513210099',
+            'customer_kk_number' => '3213010101150002',
+            'customer_address' => 'Jl. Otista Subang Kota',
+            'start_date' => '2026-12-10',
+            'end_date' => '2026-12-12',
+            'pickup_time' => '08:00',
+            'return_time' => '08:00',
+            'with_driver' => false,
+            'payment_method' => 'transfer_bank',
+            'payment_status' => 'dp',
+            'dp_amount' => 300000,
+        ];
+
+        $confirmedDp = Booking::query()->create([
+            'booking_code' => 'ELH-21-CONF',
+            'user_id' => $marketing->id,
+            'car_id' => $car->id,
+            'customer_name' => 'Confirmed DP',
+            'customer_phone' => '081211110001',
+            'customer_address' => 'Subang',
+            'start_date' => '2026-12-01',
+            'end_date' => '2026-12-02',
+            'total_days' => 1,
+            'with_driver' => false,
+            'pickup_location' => 'Pool Subang',
+            'return_location' => 'Pool Subang',
+            'car_price_per_day' => 400000,
+            'driver_fee_total' => 0,
+            'total_price' => 400000,
+            'paid_amount' => 200000,
+            'status' => 'confirmed',
+            'payment_status' => 'dp',
+            'payment_method' => 'transfer_bank',
+            'confirmed_by_admin_at' => now(),
+        ]);
+
+        $completedPenalty = Booking::query()->create([
+            'booking_code' => 'ELH-21-COMP',
+            'user_id' => $marketing->id,
+            'car_id' => $car->id,
+            'customer_name' => 'Completed Denda',
+            'customer_phone' => '081211110002',
+            'customer_address' => 'Subang',
+            'start_date' => '2026-12-03',
+            'end_date' => '2026-12-04',
+            'total_days' => 1,
+            'with_driver' => false,
+            'pickup_location' => 'Pool Subang',
+            'return_location' => 'Pool Subang',
+            'car_price_per_day' => 400000,
+            'driver_fee_total' => 0,
+            'penalty_fee' => 250000,
+            'total_price' => 650000,
+            'paid_amount' => 400000,
+            'status' => 'completed',
+            'payment_status' => 'dp',
+            'payment_method' => 'transfer_bank',
+            'confirmed_by_admin_at' => now(),
+        ]);
+
+        $cancelled = Booking::query()->create([
+            'booking_code' => 'ELH-21-CANC',
+            'user_id' => $marketing->id,
+            'car_id' => $car->id,
+            'customer_name' => 'Cancelled',
+            'customer_phone' => '081211110003',
+            'customer_address' => 'Subang',
+            'start_date' => '2026-12-05',
+            'end_date' => '2026-12-06',
+            'total_days' => 1,
+            'with_driver' => false,
+            'pickup_location' => 'Pool Subang',
+            'return_location' => 'Pool Subang',
+            'car_price_per_day' => 400000,
+            'driver_fee_total' => 0,
+            'total_price' => 400000,
+            'status' => 'cancelled',
+            'payment_status' => 'unpaid',
+            'payment_method' => 'transfer_bank',
+        ]);
+
+        foreach ([$confirmedDp, $completedPenalty, $cancelled] as $lockedStateBooking) {
+            $this->actingAs($marketing)
+                ->post(route('bookings.marketing.verify', $lockedStateBooking), $validPayload)
+                ->assertForbidden();
+        }
+
+        $this->assertSame('confirmed', $confirmedDp->fresh()?->status);
+        $this->assertSame('completed', $completedPenalty->fresh()?->status);
+        $this->assertSame(250000, $completedPenalty->fresh()?->penalty_fee);
+        $this->assertSame('cancelled', $cancelled->fresh()?->status);
+    }
+
+    public function test_delete_booking_rejects_ongoing_and_completed_and_admin_can_settle_bast_penalty(): void
+    {
+        $this->get(route('home'));
+        $car = Car::query()->where('status', 'available')->firstOrFail();
+
+        $admin = User::factory()->create(['role' => 'admin']);
+
+        $ongoingUnlocked = Booking::query()->create([
+            'booking_code' => 'ELH-22-ONG',
+            'user_id' => $admin->id,
+            'car_id' => $car->id,
+            'customer_name' => 'Ongoing DP',
+            'customer_phone' => '081222220001',
+            'customer_address' => 'Subang',
+            'start_date' => '2026-12-01',
+            'end_date' => '2026-12-02',
+            'total_days' => 1,
+            'with_driver' => false,
+            'pickup_location' => 'Pool Subang',
+            'return_location' => 'Pool Subang',
+            'car_price_per_day' => 400000,
+            'driver_fee_total' => 0,
+            'total_price' => 400000,
+            'paid_amount' => 400000,
+            'status' => 'ongoing',
+            'payment_status' => 'paid',
+            'payment_method' => 'transfer_bank',
+        ]);
+
+        $completedUnpaidPenalty = Booking::query()->create([
+            'booking_code' => 'ELH-22-COMP',
+            'user_id' => $admin->id,
+            'car_id' => $car->id,
+            'customer_name' => 'Completed Penalty Unpaid',
+            'customer_phone' => '081222220002',
+            'customer_address' => 'Subang',
+            'start_date' => '2026-12-03',
+            'end_date' => '2026-12-04',
+            'total_days' => 1,
+            'with_driver' => false,
+            'pickup_location' => 'Pool Subang',
+            'return_location' => 'Pool Subang',
+            'car_price_per_day' => 400000,
+            'driver_fee_total' => 0,
+            'penalty_fee' => 150000,
+            'total_price' => 550000,
+            'paid_amount' => 400000,
+            'status' => 'completed',
+            'payment_status' => 'dp',
+            'payment_method' => 'transfer_bank',
+            'confirmed_by_admin_at' => now(),
+        ]);
+
+        $this->actingAs($admin)->delete(route('bookings.destroy', $ongoingUnlocked))->assertForbidden();
+        $this->actingAs($admin)->delete(route('bookings.destroy', $completedUnpaidPenalty))->assertForbidden();
+
+        $this->assertNotNull(Booking::query()->find($ongoingUnlocked->id));
+        $this->assertNotNull(Booking::query()->find($completedUnpaidPenalty->id));
+
+        // Admin settles remaining BAST penalty via status update endpoint
+        $this->actingAs($admin)->patch(route('bookings.status', $completedUnpaidPenalty), [
+            'payment_status' => 'paid',
+        ])->assertRedirect();
+
+        $settled = $completedUnpaidPenalty->fresh();
+        $this->assertNotNull($settled);
+        $this->assertSame('paid', $settled->payment_status);
+        $this->assertSame(550000, $settled->paid_amount);
+        $this->assertTrue($settled->checkIsLocked());
+    }
+
+    public function test_inertia_requests_receive_json_error_payloads_for_403_422_and_429(): void
+    {
+        $this->get(route('home'));
+        $car = Car::query()->where('status', 'available')->firstOrFail();
+
+        $owner = User::factory()->create(['role' => 'owner']);
+        $admin = User::factory()->create(['role' => 'admin']);
+
+        $completed = Booking::query()->create([
+            'booking_code' => 'ELH-23-ERR',
+            'user_id' => $admin->id,
+            'car_id' => $car->id,
+            'customer_name' => 'Error Payload Test',
+            'customer_phone' => '081233330001',
+            'customer_address' => 'Subang',
+            'start_date' => '2026-12-01',
+            'end_date' => '2026-12-02',
+            'total_days' => 1,
+            'with_driver' => false,
+            'pickup_location' => 'Pool Subang',
+            'return_location' => 'Pool Subang',
+            'car_price_per_day' => 300000,
+            'driver_fee_total' => 0,
+            'total_price' => 300000,
+            'status' => 'completed',
+            'payment_status' => 'paid',
+            'payment_method' => 'transfer_bank',
+        ]);
+
+        // 403 over X-Inertia
+        $res403 = $this->actingAs($owner)->post(route('fleet.store'), [], ['X-Inertia' => 'true']);
+        $res403->assertStatus(403)->assertJsonStructure(['message']);
+
+        // 422 over X-Inertia
+        $res422 = $this->actingAs($admin)->post(route('bookings.admin.bast', $completed), [], ['X-Inertia' => 'true']);
+        $res422->assertStatus(422)->assertJsonStructure(['message']);
+
+        // 429 over X-Inertia (lookup throttle is 20/min)
+        $res429 = null;
+        for ($i = 0; $i < 22; $i++) {
+            $res429 = $this->get('/api/v1/bookings/lookup/ELH-MISSING', ['X-Inertia' => 'true']);
+            if ($res429->status() === 429) {
+                break;
+            }
+        }
+        $this->assertNotNull($res429);
+        $res429->assertStatus(429)->assertJsonStructure(['message']);
+    }
+
+    public function test_csv_export_normalizes_plus62_phone_without_excel_formula_prefix(): void
+    {
+        $this->get(route('home'));
+        $car = Car::query()->where('status', 'available')->firstOrFail();
+
+        $owner = User::factory()->create(['role' => 'owner']);
+
+        Booking::query()->create([
+            'booking_code' => 'ELH-25-PHONE',
+            'car_id' => $car->id,
+            'customer_name' => 'Budi Santoso',
+            'customer_phone' => '+6281234567890',
+            'customer_address' => 'Subang Kota',
+            'start_date' => '2026-11-12',
+            'end_date' => '2026-11-13',
+            'total_days' => 1,
+            'with_driver' => false,
+            'pickup_location' => 'Pool Subang',
+            'return_location' => 'Pool Subang',
+            'car_price_per_day' => 300000,
+            'driver_fee_total' => 0,
+            'total_price' => 300000,
+            'status' => 'confirmed',
+            'payment_status' => 'dp',
+            'payment_method' => 'transfer_bank',
+        ]);
+
+        $res = $this->actingAs($owner)->get(route('reports.monthly.export', [
+            'month' => '11',
+            'year' => '2026',
+            'template' => 'detailed',
+            'format' => 'excel',
+        ]));
+
+        $res->assertOk();
+        $csv = $res->streamedContent();
+        $this->assertStringContainsString('0812-3456-7890', $csv);
+        $this->assertStringNotContainsString('+62 812-3456-7890', $csv);
+    }
+
+    public function test_bast_penalty_downward_revision_clamps_paid_amount_to_prevent_overpaid(): void
+    {
+        $this->get(route('home'));
+        $car = Car::query()->where('status', 'available')->firstOrFail();
+        $admin = User::factory()->create(['role' => 'admin']);
+
+        $booking = Booking::query()->create([
+            'booking_code' => 'ELH-26-REVISE',
+            'user_id' => $admin->id,
+            'car_id' => $car->id,
+            'customer_name' => 'Revisi Denda',
+            'customer_phone' => '081266660001',
+            'customer_address' => 'Subang',
+            'start_date' => '2026-12-01',
+            'end_date' => '2026-12-03',
+            'total_days' => 2,
+            'with_driver' => false,
+            'pickup_location' => 'Pool Subang',
+            'return_location' => 'Pool Subang',
+            'car_price_per_day' => 500000,
+            'driver_fee_total' => 0,
+            'overtime_fee' => 0,
+            'penalty_fee' => 0,
+            'total_price' => 1000000,
+            'paid_amount' => 1000000,
+            'status' => 'ongoing',
+            'payment_status' => 'paid',
+            'payment_method' => 'transfer_bank',
+            'confirmed_by_admin_at' => now(),
+        ]);
+
+        // 1. Admin inputs penalty 500.000 and marks paid
+        $this->actingAs($admin)->post(route('bookings.admin.bast', $booking), [
+            'penalty_fee' => 500000,
+            'penalty_paid' => true,
+        ])->assertRedirect();
+
+        $booking->refresh();
+        $this->assertSame(1500000, $booking->total_price);
+        $this->assertSame(1500000, $booking->paid_amount);
+        $this->assertSame('paid', $booking->payment_status);
+
+        // 2. Admin revises penalty downward to 200.000 without checking penalty_paid
+        $this->actingAs($admin)->post(route('bookings.admin.bast', $booking), [
+            'penalty_fee' => 200000,
+            'penalty_paid' => false,
+        ])->assertRedirect();
+
+        $booking->refresh();
+        $this->assertSame(1200000, $booking->total_price);
+        $this->assertSame(1200000, $booking->paid_amount);
+        $this->assertSame('paid', $booking->payment_status);
+    }
+
+    public function test_api_stats_exposes_internal_metrics_only_for_authenticated_staff_session(): void
+    {
+        $this->get(route('home'));
+        $admin = User::factory()->create(['role' => 'admin']);
+
+        // Guest sees public summary only
+        $guestRes = $this->getJson('/api/v1/stats');
+        $guestRes->assertOk()
+            ->assertJsonMissingPath('data.rented_cars')
+            ->assertJsonMissingPath('data.total_bookings');
+
+        // Real web login sets session cookie for GET /api/v1/stats
+        $this->post(route('login.store'), [
+            'email' => $admin->email,
+            'password' => 'password',
+        ])->assertRedirect();
+
+        $staffRes = $this->getJson('/api/v1/stats');
+        $staffRes->assertOk()
+            ->assertJsonStructure([
+                'status',
+                'data' => [
+                    'total_cars',
+                    'available_cars',
+                    'rented_cars',
+                    'maintenance_cars',
+                    'total_bookings',
+                    'active_bookings',
+                ],
+            ]);
     }
 }

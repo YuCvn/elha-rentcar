@@ -278,10 +278,14 @@ class AdminController extends Controller
             $nextPaidAmount = $newTotalPrice;
             $nextPaymentStatus = 'paid';
         } else {
-            $nextPaidAmount = $existingPaid;
-            $nextPaymentStatus = ($newTotalPrice > $existingPaid && $booking->payment_status === 'paid')
-                ? 'dp'
-                : $booking->payment_status;
+            $nextPaidAmount = min($newTotalPrice, $existingPaid);
+            if ($nextPaidAmount >= $newTotalPrice && $newTotalPrice > 0) {
+                $nextPaymentStatus = 'paid';
+            } elseif ($newTotalPrice > $nextPaidAmount && $booking->payment_status === 'paid') {
+                $nextPaymentStatus = 'dp';
+            } else {
+                $nextPaymentStatus = $booking->payment_status;
+            }
         }
 
         $booking->update([

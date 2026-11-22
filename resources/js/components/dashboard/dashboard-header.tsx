@@ -16,7 +16,7 @@ interface DashboardHeaderProps {
     exportMonth: string;
     exportYear: string;
     exportTemplate?: 'detailed' | 'financial';
-    exportFormat?: 'excel' | 'standard';
+    exportFormat?: 'xlsx' | 'excel' | 'standard';
 }
 
 export function DashboardHeader({
@@ -24,7 +24,7 @@ export function DashboardHeader({
     exportMonth,
     exportYear,
     exportTemplate = 'detailed',
-    exportFormat = 'excel',
+    exportFormat = 'xlsx',
 }: DashboardHeaderProps) {
     const roleBadge = getUserRoleBadge(userRole);
     const theme = getRoleTheme(userRole);

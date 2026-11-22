@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { ConfirmActionDialog } from '@/components/ui/confirm-action-dialog';
 import { Input } from '@/components/ui/input';
 import { PaginationBar } from '@/components/ui/pagination-bar';
+import { useSyncedSearch } from '@/hooks/use-synced-search';
 import { getRoleTheme } from '@/lib/role-theme';
 import type { Car, PaginationMeta } from '@/types/rental';
 
@@ -44,6 +45,10 @@ export default function FleetIndex({
     const [search, setSearch] = useState(filters?.search ?? '');
     const statusFilter = filters?.status ?? 'all';
     const searchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const { markSearchVisitStart, markSearchVisitFinish } = useSyncedSearch(
+        setSearch,
+        searchTimeoutRef,
+    );
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [initialEditingCar, setInitialEditingCar] = useState<Car | null>(
         null,
@@ -67,10 +72,12 @@ export default function FleetIndex({
             params.status = nextStatus;
         }
 
+        markSearchVisitStart();
         router.get('/fleet', params, {
             preserveState: true,
             preserveScroll: true,
             replace: true,
+            onFinish: markSearchVisitFinish,
         });
     };
 

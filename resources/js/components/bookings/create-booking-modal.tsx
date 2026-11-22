@@ -353,12 +353,21 @@ export function CreateBookingModal({
                                                 required
                                                 min={today}
                                                 value={form.data.start_date}
-                                                onChange={(e) =>
-                                                    form.setData(
-                                                        'start_date',
-                                                        e.target.value,
-                                                    )
-                                                }
+                                                onChange={(e) => {
+                                                    const nextStart =
+                                                        e.target.value;
+                                                    form.setData((prev) => ({
+                                                        ...prev,
+                                                        start_date: nextStart,
+                                                        end_date:
+                                                            nextStart &&
+                                                            prev.end_date &&
+                                                            nextStart >
+                                                                prev.end_date
+                                                                ? nextStart
+                                                                : prev.end_date,
+                                                    }));
+                                                }}
                                                 className="pl-9"
                                             />
                                         </div>

@@ -120,6 +120,21 @@ export function WorkflowActionFooter({
                             )}
                         </div>
                     )}
+
+                {userRole === 'admin' &&
+                    !isReadOnly &&
+                    booking.status === 'completed' &&
+                    booking.payment_status !== 'paid' && (
+                        <Button
+                            type="button"
+                            disabled={isSubmitting}
+                            onClick={onAdminMarkPaid}
+                            className="gap-1.5 bg-emerald-600 text-white hover:bg-emerald-500"
+                        >
+                            <DollarSign className="size-4" />
+                            <span>Catat Pelunasan Denda</span>
+                        </Button>
+                    )}
             </div>
         </div>
     );

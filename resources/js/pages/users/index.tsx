@@ -11,6 +11,7 @@ import {
     type UsersStats,
 } from '@/components/users/user-stats-cards';
 import { UsersTable } from '@/components/users/users-table';
+import { useSyncedSearch } from '@/hooks/use-synced-search';
 import { getRoleTheme } from '@/lib/role-theme';
 import type { PaginationMeta, UserItem } from '@/types/rental';
 
@@ -34,6 +35,10 @@ export default function UsersIndex({
     const [search, setSearch] = useState(filters?.search ?? '');
     const roleFilter = filters?.role ?? 'all';
     const searchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const { markSearchVisitStart, markSearchVisitFinish } = useSyncedSearch(
+        setSearch,
+        searchTimeoutRef,
+    );
     const [updatingUserId, setUpdatingUserId] = useState<number | null>(null);
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
     const [pendingDeleteUser, setPendingDeleteUser] = useState<UserItem | null>(
@@ -57,10 +62,12 @@ export default function UsersIndex({
             params.role = nextRole;
         }
 
+        markSearchVisitStart();
         router.get('/users', params, {
             preserveState: true,
             preserveScroll: true,
             replace: true,
+            onFinish: markSearchVisitFinish,
         });
     };
 
@@ -128,10 +135,10 @@ export default function UsersIndex({
                             className={`gap-1.5 ${getRoleTheme('owner').outlineButton}`}
                         >
                             <a
-                                href={`/reports/monthly-export?month=all&year=${currentYear}`}
+                                href={`/reports/monthly-export?month=all&year=${currentYear}&template=detailed&format=xlsx`}
                             >
                                 <Download className="size-4" />
-                                <span>Export CSV</span>
+                                <span>Export Excel (.xlsx)</span>
                             </a>
                         </Button>
 

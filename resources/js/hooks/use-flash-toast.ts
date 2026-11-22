@@ -88,6 +88,14 @@ export function useFlashToast(): void {
                     );
                     return false;
                 }
+                if (response?.status === 429) {
+                    toast.error(
+                        cleanMessage ??
+                            'Terlalu banyak permintaan dalam waktu singkat. Silakan tunggu beberapa saat sebelum mencoba lagi.',
+                        { duration: 3500 },
+                    );
+                    return false;
+                }
             },
         );
 

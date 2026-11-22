@@ -42,6 +42,7 @@ export default function AndroidGuide({ apiEndpoints }: AndroidGuideProps) {
         setLoadingPath(path);
         try {
             const res = await fetch(resolvedPath, {
+                credentials: 'same-origin',
                 headers: { Accept: 'application/json' },
             });
             const json: unknown = await res.json();

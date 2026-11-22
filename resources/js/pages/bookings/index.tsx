@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { ConfirmActionDialog } from '@/components/ui/confirm-action-dialog';
 import { Input } from '@/components/ui/input';
 import { PaginationBar } from '@/components/ui/pagination-bar';
+import { useSyncedSearch } from '@/hooks/use-synced-search';
 import { getRoleTheme } from '@/lib/role-theme';
 import type {
     Booking,
@@ -58,6 +59,10 @@ export default function BookingsIndex({
     const [search, setSearch] = useState(filters?.search ?? '');
     const statusFilter = filters?.status ?? 'all';
     const searchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const { markSearchVisitStart, markSearchVisitFinish } = useSyncedSearch(
+        setSearch,
+        searchTimeoutRef,
+    );
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(() =>
         Boolean(initialCarId && userRole !== 'owner' && !isReadOnly),
     );
@@ -83,10 +88,12 @@ export default function BookingsIndex({
             params.status = nextStatus;
         }
 
+        markSearchVisitStart();
         router.get('/bookings', params, {
             preserveState: true,
             preserveScroll: true,
             replace: true,
+            onFinish: markSearchVisitFinish,
         });
     };
 

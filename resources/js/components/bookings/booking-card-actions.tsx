@@ -72,7 +72,10 @@ export function BookingCardActions({
                         {booking.is_locked || isReadOnly || userRole === 'owner'
                             ? 'Detail'
                             : userRole === 'marketing'
-                              ? 'Verifikasi'
+                              ? booking.status === 'pending' ||
+                                booking.status === 'waiting_admin'
+                                  ? 'Verifikasi'
+                                  : 'Detail'
                               : 'Periksa'}
                     </span>
                 </Button>
@@ -164,7 +167,11 @@ export function BookingCardActions({
                         <Button
                             size="sm"
                             onClick={() =>
-                                onStatusChange(booking.id, 'completed', 'paid')
+                                onStatusChange(
+                                    booking.id,
+                                    'completed',
+                                    booking.payment_status,
+                                )
                             }
                             className="h-8 gap-1.5 bg-emerald-600 text-xs text-white shadow-xs hover:bg-emerald-500"
                         >
@@ -172,6 +179,21 @@ export function BookingCardActions({
                             <span>Selesai Kembali</span>
                         </Button>
                     )}
+
+                    {/* Status: Completed with unpaid BAST penalty */}
+                    {booking.status === 'completed' &&
+                        booking.payment_status !== 'paid' && (
+                            <Button
+                                size="sm"
+                                onClick={() =>
+                                    onStatusChange(booking.id, null, 'paid')
+                                }
+                                className="h-8 gap-1.5 bg-emerald-600 text-xs text-white shadow-xs hover:bg-emerald-500"
+                            >
+                                <DollarSign className="size-3.5" />
+                                <span>Catat Pelunasan Denda</span>
+                            </Button>
+                        )}
 
                     {/* Status: Waiting Admin - Pembatalan */}
                     {booking.status === 'waiting_admin' && (

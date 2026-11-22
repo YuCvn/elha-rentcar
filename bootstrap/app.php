@@ -39,14 +39,24 @@ return Application::configure(basePath: dirname(__DIR__))
         );
 
         $exceptions->render(function (HttpExceptionInterface $e, Request $request) {
+            $statusCode = $e->getStatusCode();
+
             if (
                 $request->header('X-Inertia') !== null
-                && in_array($e->getStatusCode(), [403, 422], true)
-                && trim($e->getMessage()) !== ''
+                && in_array($statusCode, [403, 422, 429], true)
             ) {
+                $rawMessage = trim($e->getMessage());
+                if ($statusCode === 429 && ($rawMessage === '' || $rawMessage === 'Too Many Attempts.')) {
+                    $message = 'Terlalu banyak permintaan dalam waktu singkat. Silakan tunggu beberapa saat sebelum mencoba lagi.';
+                } elseif ($rawMessage !== '') {
+                    $message = $rawMessage;
+                } else {
+                    return null;
+                }
+
                 return response()->json([
-                    'message' => $e->getMessage(),
-                ], $e->getStatusCode());
+                    'message' => $message,
+                ], $statusCode);
             }
 
             return null;

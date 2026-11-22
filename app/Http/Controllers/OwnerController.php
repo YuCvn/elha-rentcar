@@ -6,6 +6,7 @@ use App\Models\Booking;
 use App\Models\User;
 use App\Services\RentalMetricsService;
 use App\Services\Reports\MonthlyBookingCsvTemplate;
+use App\Services\Reports\MonthlyBookingXlsxTemplate;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -21,6 +22,7 @@ class OwnerController extends Controller
     public function __construct(
         private readonly RentalMetricsService $metrics,
         private readonly MonthlyBookingCsvTemplate $csvTemplate,
+        private readonly MonthlyBookingXlsxTemplate $xlsxTemplate,
     ) {}
 
     /**
@@ -183,7 +185,7 @@ class OwnerController extends Controller
     }
 
     /**
-     * Owner mendownload file rekap transaksi bulanan (.csv / Excel-ready) menggunakan template terstruktur.
+     * Owner mendownload file rekap transaksi bulanan (.xlsx Excel rapi atau .csv).
      */
     public function exportMonthlyReport(Request $request): StreamedResponse
     {
@@ -195,7 +197,7 @@ class OwnerController extends Controller
         $format = (string) $request->query('format', 'excel');
 
         $resolvedTemplate = in_array($template, ['detailed', 'financial'], true) ? $template : 'detailed';
-        $resolvedFormat = in_array($format, ['excel', 'standard'], true) ? $format : 'excel';
+        $resolvedFormat = in_array($format, ['xlsx', 'excel', 'standard'], true) ? $format : 'excel';
 
         $query = Booking::query()->with(['car', 'user'])->orderByDesc('created_at')->orderByDesc('id');
 
@@ -233,15 +235,24 @@ class OwnerController extends Controller
         $filePrefix = $resolvedTemplate === 'financial'
             ? 'ringkasan-keuangan-elha'
             : 'rekap-lengkap-elha';
-        $filename = "{$filePrefix}-{$fileSuffix}.csv";
 
         /** @var User|null $currentUser */
         $currentUser = $request->user();
 
+        if ($resolvedFormat === 'xlsx') {
+            return $this->xlsxTemplate->stream(
+                $query,
+                $periodLabel,
+                "{$filePrefix}-{$fileSuffix}.xlsx",
+                $resolvedTemplate,
+                $currentUser?->name,
+            );
+        }
+
         return $this->csvTemplate->stream(
             $query,
             $periodLabel,
-            $filename,
+            "{$filePrefix}-{$fileSuffix}.csv",
             $resolvedTemplate,
             $resolvedFormat,
             $currentUser?->name,
