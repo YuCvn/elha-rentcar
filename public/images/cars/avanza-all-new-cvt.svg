@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" width="800" height="500" role="img" aria-label="TOYOTA Avanza All New CVT">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="55%" stop-color="#1e293b"/>
+      <stop offset="100%" stop-color="#020617"/>
+    </linearGradient>
+    <radialGradient id="spot" cx="50%" cy="46%" r="52%">
+      <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#3b82f6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="carFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3b4963"/>
+      <stop offset="100%" stop-color="#1e293b"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#94a3b8" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#0f172a" stop-opacity="0.92"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="800" height="500" fill="url(#bg)"/>
+  <ellipse cx="410" cy="240" rx="340" ry="160" fill="url(#spot)"/>
+
+  <!-- Floor plane -->
+  <path d="M0,330 L800,330 L800,500 L0,500 Z" fill="#0b1120" opacity="0.88"/>
+  <ellipse cx="414" cy="316" rx="285" ry="22" fill="#000000" opacity="0.65"/>
+
+  <!-- Headlight glow beam -->
+  <path d="M162,235 L48,268 L162,268 Z" fill="#fef08a" opacity="0.22"/>
+
+  <!-- Car Body -->
+  <g transform="translate(0, 12)">
+    <path d="M160,275 L172,226 C178,210 192,202 214,198 L286,192 L360,142 C376,134 396,132 426,132 L575,132 C598,132 616,144 632,172 L662,224 L665,275 L642,278 L164,278 Z" fill="url(#carFill)" stroke="#ffffff" stroke-opacity="0.24" stroke-width="2"/>
+    <path d="M304,192 L368,148 C382,141 398,140 424,140 L566,140 C586,140 600,150 614,174 L624,194 Z" fill="url(#glass)" stroke="#cbd5e1" stroke-opacity="0.35" stroke-width="1.5"/>
+
+    <!-- Accent beltline -->
+    <line x1="205" y1="214" x2="635" y2="214" stroke="#3b82f6" stroke-width="3" stroke-opacity="0.75" stroke-linecap="round"/>
+
+    <!-- Door pillar & handles -->
+    <line x1="452" y1="140" x2="452" y2="268" stroke="#0f172a" stroke-opacity="0.45" stroke-width="3"/>
+    <rect x="380" y="218" width="22" height="5" rx="2.5" fill="#e2e8f0" opacity="0.7"/>
+    <rect x="498" y="218" width="22" height="5" rx="2.5" fill="#e2e8f0" opacity="0.7"/>
+
+    <!-- Headlight & Taillight -->
+    <path d="M164,224 L198,218 L192,234 L161,236 Z" fill="#fef9c3"/>
+    <path d="M645,212 L666,220 L664,236 L642,232 Z" fill="#ef4444"/>
+
+    <!-- Front Wheel -->
+    <circle cx="254" cy="276" r="40" fill="#09090b" stroke="#334155" stroke-width="3"/>
+    <circle cx="254" cy="276" r="22" fill="#64748b"/>
+    <circle cx="254" cy="276" r="9" fill="#0f172a"/>
+
+    <!-- Rear Wheel -->
+    <circle cx="574" cy="276" r="40" fill="#09090b" stroke="#334155" stroke-width="3"/>
+    <circle cx="574" cy="276" r="22" fill="#64748b"/>
+    <circle cx="574" cy="276" r="9" fill="#0f172a"/>
+  </g>
+
+  <!-- Showroom Caption -->
+  <rect x="36" y="34" width="14" height="44" rx="4" fill="#3b82f6"/>
+  <text x="64" y="51" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" letter-spacing="2" fill="#94a3b8">TOYOTA</text>
+  <text x="64" y="76" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="22" font-weight="800" fill="#f8fafc">Avanza All New CVT</text>
+
+  <text x="400" y="452" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600" letter-spacing="2.5" fill="#64748b">ELHA RENT CAR SUBANG • SHOWROOM UNIT</text>
+</svg>

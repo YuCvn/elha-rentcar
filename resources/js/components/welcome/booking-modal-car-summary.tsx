@@ -8,7 +8,7 @@ import {
     ZoomIn,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { formatRupiah } from '@/lib/rental-utils';
+import { applyCarImageFallback, formatRupiah } from '@/lib/rental-utils';
 import { getRoleTheme } from '@/lib/role-theme';
 import type { Car } from '@/types/rental';
 
@@ -34,6 +34,7 @@ export function BookingModalCarSummary({
                         <img
                             src={car.image_url}
                             alt={car.name}
+                            onError={applyCarImageFallback}
                             className="size-full cursor-pointer object-cover transition duration-300 hover:scale-102"
                             onClick={onOpenZoom}
                             title="Klik untuk memperbesar foto (Zoom)"

@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\Storage;
 
 /**
  * @property int $id
@@ -53,6 +54,32 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 class Car extends Model
 {
     use SoftDeletes;
+
+    public const DEFAULT_IMAGE_URL = '/images/cars/default-car.svg';
+
+    /**
+     * Delete a locally uploaded fleet photo when no other unit (including archived rows) shares it.
+     */
+    public static function deleteStoredImageFile(?string $imageUrl, ?int $ignoreCarId = null): void
+    {
+        if ($imageUrl === null || ! str_starts_with($imageUrl, '/storage/cars/')) {
+            return;
+        }
+
+        $isShared = self::withTrashed()
+            ->when($ignoreCarId !== null, fn ($query) => $query->where('id', '!=', $ignoreCarId))
+            ->where('image_url', $imageUrl)
+            ->exists();
+
+        if ($isShared) {
+            return;
+        }
+
+        $relativePath = substr($imageUrl, strlen('/storage/'));
+        if ($relativePath !== '' && Storage::disk('public')->exists($relativePath)) {
+            Storage::disk('public')->delete($relativePath);
+        }
+    }
 
     /**
      * @return array<string, string>
@@ -144,7 +171,7 @@ class Car extends Model
     /**
      * @return array{0: Carbon, 1: Carbon}
      */
-    private static function resolveScheduleWindow(
+    public static function resolveScheduleWindow(
         string $startDate,
         string $endDate,
         ?string $pickupTime,

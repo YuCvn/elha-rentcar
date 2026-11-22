@@ -35,6 +35,7 @@ import type { Car } from '@/types/rental';
 interface CreateBookingModalProps {
     cars: Car[];
     initialCarId?: number | null;
+    initialStartDate?: string | null;
     userRole?: string;
     onClose: () => void;
 }
@@ -42,12 +43,25 @@ interface CreateBookingModalProps {
 export function CreateBookingModal({
     cars,
     initialCarId = null,
+    initialStartDate = null,
     userRole = 'admin',
     onClose,
 }: CreateBookingModalProps) {
     const theme = getRoleTheme(userRole);
     const today = getLocalDateString(0);
-    const tomorrow = getLocalDateString(1);
+    const resolvedStartDate =
+        initialStartDate && initialStartDate >= today
+            ? initialStartDate
+            : today;
+    const resolvedEndDate = (() => {
+        const [yr, mo, dy] = resolvedStartDate.split('-').map(Number);
+        const dt = new Date(yr, (mo || 1) - 1, dy || 1);
+        dt.setDate(dt.getDate() + 1);
+        const y = dt.getFullYear();
+        const m = String(dt.getMonth() + 1).padStart(2, '0');
+        const d = String(dt.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+    })();
 
     const carGroups = useMemo(() => groupCarsByModel(cars), [cars]);
 
@@ -70,8 +84,8 @@ export function CreateBookingModal({
         customer_name: '',
         customer_phone: '',
         customer_address: '',
-        start_date: today,
-        end_date: tomorrow,
+        start_date: resolvedStartDate,
+        end_date: resolvedEndDate,
         pickup_time: '08:00',
         return_time: '08:00',
         with_driver: false,

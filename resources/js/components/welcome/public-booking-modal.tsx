@@ -60,6 +60,11 @@ export function PublicBookingModal({
         with_driver: false,
         pickup_location: 'Kantor Elha Rent Car Subang',
         return_location: 'Kantor Elha Rent Car Subang',
+        payment_method: 'transfer_bank' as
+            | 'transfer_bank'
+            | 'qris'
+            | 'ewallet'
+            | 'cash',
         notes: '',
         plate_option: 'free' as 'free' | 'specific',
         website: '',
@@ -455,6 +460,41 @@ export function PublicBookingModal({
                                     : 'Lepas Kunci'}
                             </Badge>
                         </label>
+
+                        {/* Preferred Payment Method */}
+                        <div className="space-y-1.5">
+                            <Label htmlFor="public_payment_method">
+                                Metode Pembayaran Pilihan
+                            </Label>
+                            <select
+                                id="public_payment_method"
+                                value={bookingForm.data.payment_method}
+                                onChange={(e) =>
+                                    bookingForm.setData(
+                                        'payment_method',
+                                        e.target.value as
+                                            | 'transfer_bank'
+                                            | 'qris'
+                                            | 'ewallet'
+                                            | 'cash',
+                                    )
+                                }
+                                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
+                            >
+                                <option value="transfer_bank">
+                                    Transfer Bank Resmi (BCA / BRI / Mandiri)
+                                </option>
+                                <option value="qris">
+                                    QRIS (Scan Semua E-Wallet &amp; M-Banking)
+                                </option>
+                                <option value="ewallet">
+                                    E-Wallet / Pembayaran Instan Online
+                                </option>
+                                <option value="cash">
+                                    Bayar Tunai di Pool Subang
+                                </option>
+                            </select>
+                        </div>
 
                         {/* Price Calculation Box */}
                         <div className="rounded-xl border border-blue-500/25 bg-blue-500/5 p-4 text-sm">

@@ -1,5 +1,6 @@
 import { useForm } from '@inertiajs/react';
-import { useMemo, useState } from 'react';
+import { ImageUp, RotateCcw, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { FleetPlateField } from '@/components/fleet/fleet-plate-field';
 import InputError from '@/components/input-error';
 import { Button } from '@/components/ui/button';
@@ -12,6 +13,11 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import {
+    applyCarImageFallback,
+    DEFAULT_CAR_IMAGE,
+    getCarImageSrc,
+} from '@/lib/rental-utils';
 import { getRoleTheme } from '@/lib/role-theme';
 import type { Car, CarStatus } from '@/types/rental';
 
@@ -33,6 +39,16 @@ export function FleetFormModal({
     const [isEditingPlateText, setIsEditingPlateText] = useState(false);
     const [isSameModelUnit, setIsSameModelUnit] = useState(false);
     const [selectedModelName, setSelectedModelName] = useState('');
+    const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+    const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+    useEffect(() => {
+        return () => {
+            if (previewUrl) {
+                URL.revokeObjectURL(previewUrl);
+            }
+        };
+    }, [previewUrl]);
 
     const form = useForm({
         name: initialCar?.name ?? '',
@@ -47,6 +63,8 @@ export function FleetFormModal({
         with_driver_price: initialCar?.with_driver_price ?? 150000,
         status: (initialCar?.status ?? 'available') as CarStatus,
         image_url: initialCar?.image_url ?? '',
+        image_file: null as File | null,
+        remove_image: false,
         description:
             initialCar !== null
                 ? (initialCar.description ?? '')
@@ -81,7 +99,47 @@ export function FleetFormModal({
         );
     }, [cars, editingCar]);
 
+    const clearLocalFileSelection = () => {
+        if (previewUrl) {
+            URL.revokeObjectURL(previewUrl);
+        }
+        setPreviewUrl(null);
+        if (fileInputRef.current) {
+            fileInputRef.current.value = '';
+        }
+        form.setData('image_file', null);
+    };
+
+    const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0] ?? null;
+        if (previewUrl) {
+            URL.revokeObjectURL(previewUrl);
+        }
+        if (file) {
+            setPreviewUrl(URL.createObjectURL(file));
+            form.setData((prev) => ({
+                ...prev,
+                image_file: file,
+                remove_image: false,
+            }));
+        } else {
+            setPreviewUrl(null);
+            form.setData('image_file', null);
+        }
+    };
+
+    const handleResetToDefaultImage = () => {
+        clearLocalFileSelection();
+        form.setData((prev) => ({
+            ...prev,
+            image_url: DEFAULT_CAR_IMAGE,
+            image_file: null,
+            remove_image: true,
+        }));
+    };
+
     const applyExistingModel = (target: Car) => {
+        clearLocalFileSelection();
         form.setData((prev) => ({
             ...prev,
             name: target.name,
@@ -94,6 +152,8 @@ export function FleetFormModal({
             price_per_day: target.price_per_day,
             with_driver_price: target.with_driver_price,
             image_url: target.image_url ?? '',
+            image_file: null,
+            remove_image: false,
             description: target.description ?? '',
             features_text: (target.features ?? []).join(', '),
         }));
@@ -121,6 +181,13 @@ export function FleetFormModal({
     const handleSwitchEditingUnit = (targetCar: Car) => {
         setEditingCar(targetCar);
         setIsEditingPlateText(false);
+        if (previewUrl) {
+            URL.revokeObjectURL(previewUrl);
+        }
+        setPreviewUrl(null);
+        if (fileInputRef.current) {
+            fileInputRef.current.value = '';
+        }
         form.setData({
             name: targetCar.name,
             brand: targetCar.brand,
@@ -134,6 +201,8 @@ export function FleetFormModal({
             with_driver_price: targetCar.with_driver_price,
             status: targetCar.status,
             image_url: targetCar.image_url ?? '',
+            image_file: null,
+            remove_image: false,
             description: targetCar.description ?? '',
             features_text: (targetCar.features ?? []).join(', '),
         });
@@ -143,17 +212,30 @@ export function FleetFormModal({
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
         if (editingCar) {
-            form.put(`/fleet/${editingCar.id}`, {
+            form.transform((data) => ({
+                ...data,
+                _method: 'put',
+            }));
+            form.post(`/fleet/${editingCar.id}`, {
+                forceFormData: true,
                 preserveScroll: true,
                 onSuccess: onClose,
             });
         } else {
+            form.transform((data) => data);
             form.post('/fleet', {
+                forceFormData: true,
                 preserveScroll: true,
                 onSuccess: onClose,
             });
         }
     };
+
+    const currentPreviewSrc =
+        previewUrl ||
+        (form.data.remove_image
+            ? DEFAULT_CAR_IMAGE
+            : getCarImageSrc(form.data.image_url));
 
     return (
         <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -410,18 +492,116 @@ export function FleetFormModal({
                             </select>
                         </div>
 
-                        <div className="space-y-1.5">
-                            <Label htmlFor="image_url">
-                                URL Foto Mobil (Opsional)
-                            </Label>
-                            <Input
-                                id="image_url"
-                                value={form.data.image_url}
-                                onChange={(e) =>
-                                    form.setData('image_url', e.target.value)
-                                }
-                                placeholder="https://images.unsplash.com/..."
-                            />
+                        <div className="space-y-3 rounded-xl border border-border bg-muted/30 p-4 sm:col-span-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <Label htmlFor="image_file">
+                                    Foto Armada (Upload Langsung)
+                                </Label>
+                                {editingCar &&
+                                    form.data.image_url !==
+                                        DEFAULT_CAR_IMAGE && (
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            onClick={handleResetToDefaultImage}
+                                            className="h-7 gap-1 text-xs"
+                                        >
+                                            <RotateCcw className="size-3" />
+                                            <span>Reset ke Default Lokal</span>
+                                        </Button>
+                                    )}
+                            </div>
+
+                            <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+                                <div className="relative aspect-[16/10] w-full shrink-0 overflow-hidden rounded-xl border border-border bg-slate-900 sm:w-44">
+                                    <img
+                                        src={currentPreviewSrc}
+                                        alt={
+                                            form.data.name ||
+                                            'Pratinjau foto armada'
+                                        }
+                                        onError={applyCarImageFallback}
+                                        className="size-full object-cover"
+                                    />
+                                </div>
+
+                                <div className="flex-1 space-y-2.5">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <label
+                                            htmlFor="image_file"
+                                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-blue-500/40 bg-blue-500/10 px-3 py-1.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-500/20 dark:text-blue-300"
+                                        >
+                                            <ImageUp className="size-4" />
+                                            <span>
+                                                {form.data.image_file
+                                                    ? 'Ganti File Foto'
+                                                    : 'Pilih Foto dari Perangkat'}
+                                            </span>
+                                            <input
+                                                ref={fileInputRef}
+                                                id="image_file"
+                                                type="file"
+                                                accept="image/jpeg,image/png,image/webp"
+                                                onChange={handleImageFileChange}
+                                                className="hidden"
+                                            />
+                                        </label>
+
+                                        {form.data.image_file && (
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={
+                                                    clearLocalFileSelection
+                                                }
+                                                className="h-8 gap-1 text-xs"
+                                            >
+                                                <X className="size-3.5" />
+                                                <span>
+                                                    Batal (
+                                                    {form.data.image_file.name})
+                                                </span>
+                                            </Button>
+                                        )}
+                                    </div>
+                                    <p className="text-[11px] text-muted-foreground">
+                                        Format JPG, PNG, atau WEBP maksimal 4
+                                        MB. Disimpan di penyimpanan lokal server
+                                        sehingga bebas risiko hotlink mati.
+                                    </p>
+                                    <InputError
+                                        message={form.errors.image_file}
+                                    />
+
+                                    <div className="space-y-1 pt-1">
+                                        <Label
+                                            htmlFor="image_url"
+                                            className="text-[11px] text-muted-foreground"
+                                        >
+                                            Atau Path / URL Foto Alternatif
+                                            (Opsional)
+                                        </Label>
+                                        <Input
+                                            id="image_url"
+                                            value={form.data.image_url}
+                                            onChange={(e) =>
+                                                form.setData((prev) => ({
+                                                    ...prev,
+                                                    image_url: e.target.value,
+                                                    remove_image: false,
+                                                }))
+                                            }
+                                            placeholder="/images/cars/default-car.svg"
+                                            className="h-8 text-xs"
+                                        />
+                                        <InputError
+                                            message={form.errors.image_url}
+                                        />
+                                    </div>
+                                </div>
+                            </div>
                         </div>
                     </div>
 

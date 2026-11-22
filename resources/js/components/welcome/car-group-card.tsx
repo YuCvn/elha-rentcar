@@ -1,7 +1,7 @@
 import { Car as CarIcon, Fuel, Gauge, Users } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { formatRupiah } from '@/lib/rental-utils';
+import { applyCarImageFallback, formatRupiah } from '@/lib/rental-utils';
 import type { Car, CarGroup } from '@/types/rental';
 
 interface CarGroupCardProps {
@@ -17,6 +17,7 @@ export function CarGroupCard({ group, onRent }: CarGroupCardProps) {
                     <img
                         src={group.image_url}
                         alt={group.name}
+                        onError={applyCarImageFallback}
                         className="size-full object-cover transition duration-500 group-hover:scale-105"
                         loading="lazy"
                     />

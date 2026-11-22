@@ -526,6 +526,16 @@ export default function PrintDocumentPage({
                                         Alamat Pool: Jl. Otto Iskandardinata,
                                         Karanganyar, Subang
                                     </p>
+                                    {booking.with_driver && (
+                                        <p>
+                                            Sopir Tugas:{' '}
+                                            <strong>
+                                                {booking.driver
+                                                    ? `${booking.driver.name} (${booking.driver.license_type} • ${booking.driver.license_number})`
+                                                    : 'Ditugaskan oleh Operasional'}
+                                            </strong>
+                                        </p>
+                                    )}
                                 </div>
                                 <div>
                                     <p className="font-bold text-slate-900 uppercase">

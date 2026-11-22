@@ -5,6 +5,7 @@ import { WorkflowActionFooter } from '@/components/booking-workflow/workflow-act
 import { WorkflowBastSection } from '@/components/booking-workflow/workflow-bast-section';
 import { WorkflowCarSelector } from '@/components/booking-workflow/workflow-car-selector';
 import { WorkflowCustomerBanner } from '@/components/booking-workflow/workflow-customer-banner';
+import { WorkflowDriverSection } from '@/components/booking-workflow/workflow-driver-section';
 import { WorkflowIdentitySection } from '@/components/booking-workflow/workflow-identity-section';
 import { WorkflowPaymentSection } from '@/components/booking-workflow/workflow-payment-section';
 import { WorkflowScheduleSection } from '@/components/booking-workflow/workflow-schedule-section';
@@ -25,7 +26,7 @@ import {
     getPaymentStatusBadge,
 } from '@/lib/rental-utils';
 import { getRoleTheme } from '@/lib/role-theme';
-import type { Booking, Car } from '@/types/rental';
+import type { Booking, Car, Driver } from '@/types/rental';
 
 interface BookingWorkflowModalProps {
     booking: Booking;
@@ -33,6 +34,7 @@ interface BookingWorkflowModalProps {
     isReadOnly?: boolean;
     currentUserId?: number;
     cars?: Car[];
+    drivers?: Driver[];
     onClose: () => void;
 }
 
@@ -42,6 +44,7 @@ export function BookingWorkflowModal({
     isReadOnly = false,
     currentUserId,
     cars = [],
+    drivers = [],
     onClose,
 }: BookingWorkflowModalProps) {
     const isLocked = Boolean(
@@ -414,6 +417,15 @@ export function BookingWorkflowModal({
                         onChangePaymentProof={setPaymentProof}
                         onChangeMarketingNotes={setMarketingNotes}
                     />
+
+                    {booking.with_driver && (
+                        <WorkflowDriverSection
+                            booking={booking}
+                            drivers={drivers}
+                            userRole={userRole}
+                            isReadOnly={isReadOnly || isOwnerRole}
+                        />
+                    )}
 
                     {(booking.status === 'confirmed' ||
                         booking.status === 'ongoing' ||

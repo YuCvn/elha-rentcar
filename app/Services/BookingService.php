@@ -181,6 +181,10 @@ class BookingService
                 'status' => 'pending',
                 'payment_status' => $paymentStatus,
                 'payment_method' => ! empty($data['payment_method']) ? (string) $data['payment_method'] : $defaultPaymentMethod,
+                'payment_gateway' => (string) config('payment.gateway', 'manual'),
+                'payment_expires_at' => $paymentStatus === 'paid'
+                    ? null
+                    : now()->addMinutes((int) config('payment.hold_minutes', 120)),
                 'notes' => $rawNotes !== '' ? $rawNotes : null,
             ]);
 

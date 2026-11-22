@@ -62,7 +62,7 @@ class GuestController extends Controller
             RateLimiter::hit($rateLimitKey, 60);
 
             $booking = Booking::query()
-                ->with('car')
+                ->with(['car', 'driver'])
                 ->where('booking_code', strtoupper($lookupCode))
                 ->first();
 
@@ -96,9 +96,9 @@ class GuestController extends Controller
             'transfer_bank',
         );
 
-        return redirect()->route('home', ['code' => $booking->booking_code])->with('toast', [
+        return redirect()->route('public.bookings.payment', ['bookingCode' => $booking->booking_code])->with('toast', [
             'type' => 'success',
-            'message' => "Pesanan {$booking->booking_code} berhasil dibuat! Tim Marketing Elha akan segera menghubungi WhatsApp Anda.",
+            'message' => "Pesanan {$booking->booking_code} berhasil dibuat! Silakan selesaikan pembayaran melalui Transfer Bank / QRIS resmi di halaman ini.",
         ]);
     }
 

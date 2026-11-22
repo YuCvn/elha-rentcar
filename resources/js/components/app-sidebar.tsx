@@ -1,8 +1,10 @@
 import { Link, usePage } from '@inertiajs/react';
 import {
     CalendarCheck2,
+    CalendarRange,
     CarFront,
     Globe,
+    IdCard,
     LayoutGrid,
     Mail,
     Phone,
@@ -53,9 +55,19 @@ export function AppSidebar() {
                 icon: CarFront,
             },
             {
+                title: 'Kalender Armada',
+                href: '/schedule',
+                icon: CalendarRange,
+            },
+            {
                 title: 'Booking',
                 href: '/bookings',
                 icon: CalendarCheck2,
+            },
+            {
+                title: 'Sopir',
+                href: '/drivers',
+                icon: IdCard,
             },
             {
                 title: 'Pengguna',
@@ -76,9 +88,19 @@ export function AppSidebar() {
                 icon: CarFront,
             },
             {
+                title: 'Kalender Armada',
+                href: '/schedule',
+                icon: CalendarRange,
+            },
+            {
                 title: 'Booking',
                 href: '/bookings',
                 icon: CalendarCheck2,
+            },
+            {
+                title: 'Sopir',
+                href: '/drivers',
+                icon: IdCard,
             },
         ];
     } else {
@@ -95,9 +117,19 @@ export function AppSidebar() {
                 icon: CarFront,
             },
             {
+                title: 'Kalender Armada',
+                href: '/schedule',
+                icon: CalendarRange,
+            },
+            {
                 title: 'Booking',
                 href: '/bookings',
                 icon: CalendarCheck2,
+            },
+            {
+                title: 'Sopir',
+                href: '/drivers',
+                icon: IdCard,
             },
         ];
     }

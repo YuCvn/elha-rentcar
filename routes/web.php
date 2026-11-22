@@ -2,25 +2,39 @@
 
 use App\Http\Controllers\AdminController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\DriverController;
 use App\Http\Controllers\GuestController;
 use App\Http\Controllers\MarketingController;
 use App\Http\Controllers\OwnerController;
+use App\Http\Controllers\PaymentController;
+use App\Http\Controllers\ScheduleController;
 use App\Http\Middleware\PreventAuthenticatedCaching;
 use Illuminate\Support\Facades\Route;
 
 // =========================================================================
-// 1. GUEST CONTROLLER (Calon Pembeli & Pengunjung Publik)
+// 1. GUEST CONTROLLER & PUBLIC PAYMENT INSTRUCTIONS
 // =========================================================================
 Route::get('/', [GuestController::class, 'welcome'])->name('home');
 Route::post('/bookings/public', [GuestController::class, 'storeBooking'])->middleware('throttle:15,1')->name('public.bookings.store');
+Route::get('/bookings/payment/{bookingCode}', [PaymentController::class, 'showInstructions'])
+    ->middleware('throttle:30,1')
+    ->name('public.bookings.payment');
+Route::post('/bookings/payment/{bookingCode}/proof', [PaymentController::class, 'uploadProof'])
+    ->middleware('throttle:10,1')
+    ->name('public.bookings.payment.proof');
+Route::post('/bookings/payment/{bookingCode}/gateway-checkout', [PaymentController::class, 'createGatewayCheckout'])
+    ->middleware('throttle:10,1')
+    ->name('public.bookings.payment.checkout');
 Route::post('/switch-role', [GuestController::class, 'switchRole'])->name('switch.role');
 
 Route::middleware(['auth', 'verified', PreventAuthenticatedCaching::class])->group(function () {
-    // Hub Utama Dashboard & Pesanan (Didelegasikan sesuai Role Pengguna)
+    // Hub Utama Dashboard, Kalender Armada, Sopir & Pesanan (Didelegasikan sesuai Role Pengguna)
     Route::middleware('role:owner,admin,marketing')->group(function () {
         Route::get('dashboard', [DashboardController::class, 'index'])->name('dashboard');
         Route::get('bookings', [DashboardController::class, 'bookings'])->name('bookings.index');
         Route::get('fleet', [DashboardController::class, 'fleet'])->name('fleet.index');
+        Route::get('schedule', [ScheduleController::class, 'index'])->name('schedule.index');
+        Route::get('drivers', [DriverController::class, 'index'])->name('drivers.index');
         Route::get('bookings/{booking}/documents/{type}', [MarketingController::class, 'showDocument'])->name('bookings.documents.show');
         Route::get('bookings/{booking}/print/{docType}', [AdminController::class, 'printDocument'])->name('bookings.print.document');
     });
@@ -34,13 +48,22 @@ Route::middleware(['auth', 'verified', PreventAuthenticatedCaching::class])->gro
     });
 
     // =====================================================================
-    // 3. ADMIN CONTROLLER (Konfirmasi Pesanan, BAST, Status & Armada)
+    // 3. ADMIN CONTROLLER (Konfirmasi Pesanan, BAST, Sopir, Status & Armada)
     // =====================================================================
     Route::middleware('role:admin')->group(function () {
         Route::patch('bookings/{booking}/admin-confirm', [AdminController::class, 'confirmBooking'])->name('bookings.admin.confirm');
         Route::patch('bookings/{booking}/status', [AdminController::class, 'updateBookingStatus'])->name('bookings.status');
         Route::post('bookings/{booking}/bast', [AdminController::class, 'saveBast'])->name('bookings.admin.bast');
+        Route::patch('bookings/{booking}/assign-driver', [AdminController::class, 'assignDriver'])->name('bookings.admin.assign-driver');
+        Route::patch('bookings/{booking}/driver-commission-paid', [DriverController::class, 'markCommissionPaid'])->name('bookings.admin.driver-commission-paid');
         Route::delete('bookings/{booking}', [AdminController::class, 'destroyBooking'])->name('bookings.destroy');
+
+        Route::post('drivers', [DriverController::class, 'store'])->name('drivers.store');
+        Route::put('drivers/{driver}', [DriverController::class, 'update'])->name('drivers.update');
+        Route::delete('drivers/{driver}', [DriverController::class, 'destroy'])->name('drivers.destroy');
+        Route::post('drivers/{driverId}/restore', [DriverController::class, 'restore'])
+            ->whereNumber('driverId')
+            ->name('drivers.restore');
 
         Route::post('fleet', [AdminController::class, 'storeCar'])->name('fleet.store');
         Route::put('fleet/{car}', [AdminController::class, 'updateCar'])->name('fleet.update');

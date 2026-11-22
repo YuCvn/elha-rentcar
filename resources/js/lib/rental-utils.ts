@@ -6,6 +6,25 @@ import type {
     PaymentStatus,
 } from '@/types/rental';
 
+export const DEFAULT_CAR_IMAGE = '/images/cars/default-car.svg';
+
+export function getCarImageSrc(imageUrl?: string | null): string {
+    return imageUrl && imageUrl.trim() !== ''
+        ? imageUrl.trim()
+        : DEFAULT_CAR_IMAGE;
+}
+
+export function applyCarImageFallback(
+    event: React.SyntheticEvent<HTMLImageElement>,
+): void {
+    const img = event.currentTarget;
+    if (img.dataset.fallbackApplied === '1') {
+        return;
+    }
+    img.dataset.fallbackApplied = '1';
+    img.src = DEFAULT_CAR_IMAGE;
+}
+
 export function formatRupiah(amount: number): string {
     return new Intl.NumberFormat('id-ID', {
         style: 'currency',

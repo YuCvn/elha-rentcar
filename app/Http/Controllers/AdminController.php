@@ -7,15 +7,18 @@ use App\Http\Requests\Rental\SaveCarRequest;
 use App\Http\Requests\Rental\StoreInternalBookingRequest;
 use App\Models\Booking;
 use App\Models\Car;
+use App\Models\Driver;
 use App\Models\User;
 use App\Services\BookingService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -151,21 +154,54 @@ class AdminController extends Controller
         }
 
         $car = $booking->car;
+        $driver = $booking->driver;
         $updateData = [];
 
         if (! empty($validated['status'])) {
             $previousStatus = $booking->status;
             $updateData['status'] = $newStatus;
 
-            if ($newStatus === 'ongoing' && $car !== null) {
-                $car->update(['status' => 'rented']);
-            } elseif ($newStatus === 'completed' && $previousStatus === 'ongoing' && $car !== null) {
-                $car->update([
-                    'status' => 'available',
-                    'total_trips' => $car->total_trips + 1,
-                ]);
-            } elseif ($newStatus === 'cancelled' && $car !== null && $car->status === 'rented') {
-                $car->update(['status' => 'available']);
+            if ($newStatus === 'ongoing') {
+                if ($car !== null) {
+                    $car->update(['status' => 'rented']);
+                }
+                if ($driver !== null) {
+                    $driver->update(['status' => 'on_duty']);
+                }
+            } elseif ($newStatus === 'completed' && $previousStatus === 'ongoing') {
+                if ($car !== null) {
+                    $car->update([
+                        'status' => 'available',
+                        'total_trips' => $car->total_trips + 1,
+                    ]);
+                }
+                if ($driver !== null && $driver->status === 'on_duty') {
+                    $hasOtherOngoing = Booking::query()
+                        ->where('driver_id', $driver->id)
+                        ->where('status', 'ongoing')
+                        ->where('id', '!=', $booking->id)
+                        ->exists();
+                    if (! $hasOtherOngoing) {
+                        $driver->update(['status' => 'available']);
+                    }
+                }
+            } elseif ($newStatus === 'cancelled') {
+                if ($car !== null && $car->status === 'rented') {
+                    $car->update(['status' => 'available']);
+                }
+                if ($driver !== null && $driver->status === 'on_duty') {
+                    $hasOtherOngoing = Booking::query()
+                        ->where('driver_id', $driver->id)
+                        ->where('status', 'ongoing')
+                        ->where('id', '!=', $booking->id)
+                        ->exists();
+                    if (! $hasOtherOngoing) {
+                        $driver->update(['status' => 'available']);
+                    }
+                }
+                if ($booking->driver_commission_status !== 'paid') {
+                    $updateData['driver_commission_amount'] = 0;
+                }
             }
         }
 
@@ -309,18 +345,160 @@ class AdminController extends Controller
         ]);
 
         $car = $booking->car;
-        if ($targetStatus === 'ongoing' && $car !== null) {
-            $car->update(['status' => 'rented']);
-        } elseif ($targetStatus === 'completed' && $previousStatus === 'ongoing' && $car !== null) {
-            $car->update([
-                'status' => 'available',
-                'total_trips' => $car->total_trips + 1,
-            ]);
+        $driver = $booking->driver;
+        if ($targetStatus === 'ongoing') {
+            if ($car !== null) {
+                $car->update(['status' => 'rented']);
+            }
+            if ($driver !== null) {
+                $driver->update(['status' => 'on_duty']);
+            }
+        } elseif ($targetStatus === 'completed' && $previousStatus === 'ongoing') {
+            if ($car !== null) {
+                $car->update([
+                    'status' => 'available',
+                    'total_trips' => $car->total_trips + 1,
+                ]);
+            }
+            if ($driver !== null && $driver->status === 'on_duty') {
+                $hasOtherOngoing = Booking::query()
+                    ->where('driver_id', $driver->id)
+                    ->where('status', 'ongoing')
+                    ->where('id', '!=', $booking->id)
+                    ->exists();
+                if (! $hasOtherOngoing) {
+                    $driver->update(['status' => 'available']);
+                }
+            }
         }
 
         return back()->with('toast', [
             'type' => 'success',
             'message' => "Checklist BAST untuk pesanan {$booking->booking_code} berhasil disimpan!",
+        ]);
+    }
+
+    /**
+     * Assign or unassign a driver to a with-driver booking with schedule conflict prevention.
+     */
+    public function assignDriver(Request $request, Booking $booking): RedirectResponse
+    {
+        Gate::authorize('assign', Driver::class);
+
+        if (! $booking->with_driver) {
+            abort(422, 'Pesanan ini adalah paket Lepas Kunci sehingga tidak memerlukan penugasan sopir.');
+        }
+
+        if (in_array($booking->status, ['completed', 'cancelled'], true)) {
+            abort(422, 'Penugasan sopir tidak dapat diubah pada pesanan yang sudah selesai atau dibatalkan.');
+        }
+
+        /** @var array{driver_id?: int|null, driver_commission_amount?: int|null} $validated */
+        $validated = $request->validate([
+            'driver_id' => ['nullable', 'integer', 'exists:drivers,id'],
+            'driver_commission_amount' => ['nullable', 'integer', 'min:0', 'max:50000000'],
+        ], [
+            'driver_id.exists' => 'Data sopir yang dipilih tidak ditemukan.',
+            'driver_commission_amount.min' => 'Nominal komisi sopir tidak boleh negatif.',
+        ]);
+
+        $message = '';
+
+        DB::transaction(function () use ($booking, $validated, &$message): void {
+            /** @var Booking $lockedBooking */
+            $lockedBooking = Booking::query()
+                ->with('driver')
+                ->whereKey($booking->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $previousDriver = $lockedBooking->driver;
+            $driverId = isset($validated['driver_id']) && (int) $validated['driver_id'] > 0
+                ? (int) $validated['driver_id']
+                : null;
+
+            if ($driverId === null) {
+                $lockedBooking->update([
+                    'driver_id' => null,
+                    'driver_commission_amount' => 0,
+                    'driver_commission_status' => 'pending',
+                    'driver_commission_paid_at' => null,
+                ]);
+
+                if ($previousDriver !== null && $previousDriver->status === 'on_duty') {
+                    $hasOtherOngoing = Booking::query()
+                        ->where('driver_id', $previousDriver->id)
+                        ->where('status', 'ongoing')
+                        ->where('id', '!=', $lockedBooking->id)
+                        ->exists();
+                    if (! $hasOtherOngoing) {
+                        $previousDriver->update(['status' => 'available']);
+                    }
+                }
+
+                $message = "Penugasan sopir untuk pesanan {$lockedBooking->booking_code} berhasil dilepas.";
+
+                return;
+            }
+
+            /** @var Driver $driver */
+            $driver = Driver::query()
+                ->whereKey($driverId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($driver->status === 'off_duty') {
+                throw ValidationException::withMessages([
+                    'driver_id' => "Sopir {$driver->name} sedang berstatus Off / Cuti sehingga tidak dapat ditugaskan.",
+                ]);
+            }
+
+            if ($driver->hasScheduleConflict(
+                $lockedBooking->start_date->toDateString(),
+                $lockedBooking->end_date->toDateString(),
+                $lockedBooking->id,
+                $lockedBooking->pickup_time,
+                $lockedBooking->return_time,
+            )) {
+                throw ValidationException::withMessages([
+                    'driver_id' => "Sopir {$driver->name} sudah memiliki jadwal tugas lain yang bentrok pada tanggal {$lockedBooking->start_date->format('d/m/Y')} s/d {$lockedBooking->end_date->format('d/m/Y')}.",
+                ]);
+            }
+
+            $commissionAmount = array_key_exists('driver_commission_amount', $validated) && $validated['driver_commission_amount'] !== null
+                ? (int) $validated['driver_commission_amount']
+                : ($driver->daily_commission_rate * max(1, $lockedBooking->total_days));
+
+            $isSameDriver = $lockedBooking->driver_id === $driver->id;
+
+            $lockedBooking->update([
+                'driver_id' => $driver->id,
+                'driver_commission_amount' => $commissionAmount,
+                'driver_commission_status' => $isSameDriver ? $lockedBooking->driver_commission_status : 'pending',
+                'driver_commission_paid_at' => $isSameDriver ? $lockedBooking->driver_commission_paid_at : null,
+            ]);
+
+            if ($lockedBooking->status === 'ongoing') {
+                $driver->update(['status' => 'on_duty']);
+            }
+
+            if ($previousDriver !== null && $previousDriver->id !== $driver->id && $previousDriver->status === 'on_duty') {
+                $hasOtherOngoing = Booking::query()
+                    ->where('driver_id', $previousDriver->id)
+                    ->where('status', 'ongoing')
+                    ->where('id', '!=', $lockedBooking->id)
+                    ->exists();
+                if (! $hasOtherOngoing) {
+                    $previousDriver->update(['status' => 'available']);
+                }
+            }
+
+            $message = "Sopir {$driver->name} berhasil ditugaskan untuk pesanan {$lockedBooking->booking_code}.";
+        });
+
+        return back()->with('toast', [
+            'type' => 'success',
+            'message' => $message,
         ]);
     }
 
@@ -339,7 +517,7 @@ class AdminController extends Controller
         $normalizedType = $docType === 'bast' ? 'agreement' : $docType;
 
         return Inertia::render('bookings/print-document', [
-            'booking' => $booking->load(['car', 'user']),
+            'booking' => $booking->load(['car', 'user', 'driver']),
             'docType' => $normalizedType,
             'serialNumber' => $booking->getSerialNumber($normalizedType),
             'invoiceNumber' => $booking->getSerialNumber('invoice'),
@@ -389,6 +567,29 @@ class AdminController extends Controller
     }
 
     /**
+     * Save uploaded vehicle photo onto public disk and remove replaced unshared uploads.
+     */
+    private function saveUploadedCarImage(?UploadedFile $file, ?Car $existingCar = null): ?string
+    {
+        if ($file === null) {
+            return null;
+        }
+
+        if ($existingCar !== null) {
+            Car::deleteStoredImageFile($existingCar->image_url, $existingCar->id);
+        }
+
+        $detectedExt = strtolower((string) $file->extension());
+        $allowedExtensions = ['jpg', 'jpeg', 'png', 'webp'];
+        $ext = in_array($detectedExt, $allowedExtensions, true) ? $detectedExt : 'jpg';
+        $filename = 'car_'.now()->format('YmdHis').'_'.Str::random(10).'.'.$ext;
+
+        Storage::disk('public')->putFileAs('cars', $file, $filename);
+
+        return '/storage/cars/'.$filename;
+    }
+
+    /**
      * Add a new vehicle unit to the fleet.
      */
     public function storeCar(SaveCarRequest $request): RedirectResponse
@@ -412,6 +613,10 @@ class AdminController extends Controller
          */
         $validated = $request->validated();
 
+        $uploadedImageUrl = $this->saveUploadedCarImage($request->file('image_file'));
+        $imageUrl = $uploadedImageUrl
+            ?? (! empty($validated['image_url']) ? trim($validated['image_url']) : Car::DEFAULT_IMAGE_URL);
+
         Car::query()->create([
             'name' => $validated['name'],
             'brand' => $validated['brand'],
@@ -424,9 +629,7 @@ class AdminController extends Controller
             'price_per_day' => (int) $validated['price_per_day'],
             'with_driver_price' => (int) $validated['with_driver_price'],
             'status' => $validated['status'],
-            'image_url' => ! empty($validated['image_url'])
-                ? $validated['image_url']
-                : 'https://www.elha.co.id/img/listmobil/mobil-avanza-all-new-cvt.jpeg',
+            'image_url' => $imageUrl,
             'description' => $validated['description'] ?? 'Armada terawat resmi Elha Subang siap jalan dalam & luar kota.',
             'features' => $this->parseCarFeatures($validated['features_text'] ?? null, ['AC Dingin', 'Bluetooth Audio', 'Sensor Parkir']),
             'rating' => 5.0,
@@ -456,12 +659,29 @@ class AdminController extends Controller
          *   price_per_day: int,
          *   with_driver_price: int,
          *   status: string,
+         *   remove_image?: bool|null,
          *   image_url?: string|null,
          *   description?: string|null,
          *   features_text?: string|null
          * } $validated
          */
         $validated = $request->validated();
+
+        $nextImageUrl = $car->image_url ?? Car::DEFAULT_IMAGE_URL;
+        $uploadedImageUrl = $this->saveUploadedCarImage($request->file('image_file'), $car);
+
+        if ($uploadedImageUrl !== null) {
+            $nextImageUrl = $uploadedImageUrl;
+        } elseif ($request->boolean('remove_image')) {
+            Car::deleteStoredImageFile($car->image_url, $car->id);
+            $nextImageUrl = Car::DEFAULT_IMAGE_URL;
+        } elseif (! empty($validated['image_url'])) {
+            $incomingUrl = trim($validated['image_url']);
+            if ($incomingUrl !== $car->image_url) {
+                Car::deleteStoredImageFile($car->image_url, $car->id);
+            }
+            $nextImageUrl = $incomingUrl;
+        }
 
         $car->update([
             'name' => $validated['name'],
@@ -475,7 +695,7 @@ class AdminController extends Controller
             'price_per_day' => (int) $validated['price_per_day'],
             'with_driver_price' => (int) $validated['with_driver_price'],
             'status' => $validated['status'],
-            'image_url' => ! empty($validated['image_url']) ? $validated['image_url'] : $car->image_url,
+            'image_url' => $nextImageUrl,
             'description' => $validated['description'] ?? $car->description,
             'features' => $this->parseCarFeatures($validated['features_text'] ?? null, $car->features ?? ['AC Dingin', 'Bluetooth Audio']),
         ]);

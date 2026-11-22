@@ -47,6 +47,13 @@ class PublicBookingResource extends JsonResource
             'status' => $this->status,
             'payment_status' => $this->payment_status,
             'payment_method' => $this->payment_method,
+            'has_payment_proof' => $this->payment_proof_url !== null && $this->payment_proof_url !== '',
+            'payment_gateway' => $this->payment_gateway,
+            'payment_reference' => $this->payment_reference,
+            'payment_checkout_url' => $this->payment_checkout_url,
+            'payment_expires_at' => $this->payment_expires_at?->toIso8601String(),
+            'payment_gateway_status' => $this->payment_gateway_status,
+            'driver_name' => $this->whenLoaded('driver', fn (): ?string => $this->driver?->name),
             'is_locked' => $this->is_locked,
             'car' => $this->whenLoaded('car', function (): ?array {
                 if ($this->car === null) {

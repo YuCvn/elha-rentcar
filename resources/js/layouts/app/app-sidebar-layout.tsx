@@ -1,8 +1,10 @@
 import { Link, usePage } from '@inertiajs/react';
 import {
     CalendarCheck2,
+    CalendarRange,
     CarFront,
     Globe,
+    IdCard,
     LayoutGrid,
     Users,
 } from 'lucide-react';
@@ -32,10 +34,11 @@ export default function AppSidebarLayout({
     const mobileBottomLinks = [
         { title: 'Dashboard', href: '/dashboard', icon: LayoutGrid },
         { title: 'Booking', href: '/bookings', icon: CalendarCheck2 },
+        { title: 'Kalender', href: '/schedule', icon: CalendarRange },
         { title: 'Armada', href: '/fleet', icon: CarFront },
         ...(role === 'owner'
             ? [{ title: 'Akun Tim', href: '/users', icon: Users }]
-            : []),
+            : [{ title: 'Sopir', href: '/drivers', icon: IdCard }]),
         { title: 'Beranda', href: '/', icon: Globe },
     ];
 

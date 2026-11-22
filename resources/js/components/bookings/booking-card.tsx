@@ -61,6 +61,20 @@ export function BookingCard({
                     <Badge variant="outline">
                         {booking.with_driver ? 'Dengan Sopir' : 'Lepas Kunci'}
                     </Badge>
+                    {booking.with_driver && (
+                        <Badge
+                            variant="outline"
+                            className={
+                                booking.driver
+                                    ? 'border-indigo-500/40 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300'
+                                    : 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                            }
+                        >
+                            {booking.driver
+                                ? `Sopir: ${booking.driver.name}`
+                                : 'Sopir Belum Ditugaskan'}
+                        </Badge>
+                    )}
                     {booking.is_locked && (
                         <Badge
                             variant="outline"

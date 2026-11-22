@@ -1,5 +1,10 @@
 import { Badge } from '@/components/ui/badge';
-import { formatRupiah, getCarStatusBadge } from '@/lib/rental-utils';
+import {
+    applyCarImageFallback,
+    formatRupiah,
+    getCarImageSrc,
+    getCarStatusBadge,
+} from '@/lib/rental-utils';
 import type { Car } from '@/types/rental';
 
 interface FleetStatusSidebarProps {
@@ -36,11 +41,9 @@ export function FleetStatusSidebar({
                         >
                             <div className="flex items-center gap-3">
                                 <img
-                                    src={
-                                        car.image_url ||
-                                        'https://www.elha.co.id/img/listmobil/mobil-avanza-all-new-cvt.jpeg'
-                                    }
+                                    src={getCarImageSrc(car.image_url)}
                                     alt={car.name}
+                                    onError={applyCarImageFallback}
                                     className="size-12 rounded-xl object-cover"
                                 />
                                 <div>

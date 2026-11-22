@@ -1,4 +1,5 @@
-import { router } from '@inertiajs/react';
+import { Link, router } from '@inertiajs/react';
+import { CreditCard } from 'lucide-react';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -164,7 +165,9 @@ export function BookingLookupSection({
                                     <p className="text-xs text-slate-500">
                                         Total Biaya (
                                         {lookedUpBooking.with_driver
-                                            ? 'Dengan Sopir'
+                                            ? lookedUpBooking.driver_name
+                                                ? `Sopir: ${lookedUpBooking.driver_name}`
+                                                : 'Dengan Sopir'
                                             : 'Lepas Kunci'}
                                         )
                                     </p>
@@ -175,6 +178,31 @@ export function BookingLookupSection({
                                     </p>
                                 </div>
                             </div>
+
+                            {lookedUpBooking.status !== 'cancelled' &&
+                                lookedUpBooking.payment_status !== 'paid' && (
+                                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4 dark:border-slate-800">
+                                        <p className="text-xs text-slate-600 dark:text-slate-400">
+                                            Selesaikan DP/Pelunasan melalui
+                                            Transfer Bank Resmi, QRIS, atau
+                                            unggah bukti bayar langsung.
+                                        </p>
+                                        <Button
+                                            asChild
+                                            size="sm"
+                                            className="gap-1.5 bg-blue-600 text-white hover:bg-blue-500"
+                                        >
+                                            <Link
+                                                href={`/bookings/payment/${lookedUpBooking.booking_code}`}
+                                            >
+                                                <CreditCard className="size-4" />
+                                                <span>
+                                                    Buka Halaman Pembayaran
+                                                </span>
+                                            </Link>
+                                        </Button>
+                                    </div>
+                                )}
                         </div>
                     )}
                 </div>

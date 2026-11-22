@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Booking;
 use App\Models\Car;
+use App\Models\Driver;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -345,7 +346,7 @@ class RentalMetricsService
         $statusFilter = trim((string) $request->query('status', 'all'));
 
         $query = Booking::query()
-            ->with(['car', 'user'])
+            ->with(['car', 'user', 'driver'])
             ->latest();
 
         if ($isMarketing) {
@@ -386,6 +387,10 @@ class RentalMetricsService
             ->orderBy('name')
             ->get();
 
+        $drivers = Driver::query()
+            ->orderBy('name')
+            ->get(['id', 'name', 'phone', 'license_number', 'license_type', 'status', 'daily_commission_rate']);
+
         return [
             'userRole' => $user->role,
             'isReadOnly' => $user->isOwner(),
@@ -393,6 +398,7 @@ class RentalMetricsService
             'bookings' => $paginator->items(),
             'pagination' => $this->formatPagination($paginator),
             'cars' => $cars,
+            'drivers' => $drivers,
             'stats' => $this->getBookingStatusCounts($isMarketing ? $user->id : null),
             'filters' => [
                 'search' => $search,

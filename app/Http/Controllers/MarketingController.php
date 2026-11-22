@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Requests\Rental\VerifyBookingRequest;
 use App\Models\Booking;
 use App\Models\Car;
+use App\Models\Driver;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
@@ -154,6 +155,15 @@ class MarketingController extends Controller
             $carPricePerDay = $car->price_per_day;
             $driverRate = $car->with_driver_price;
 
+            if ($withDriver && $lockedBooking->driver_id !== null) {
+                $assignedDriver = Driver::query()->whereKey($lockedBooking->driver_id)->lockForUpdate()->first();
+                if ($assignedDriver !== null && $assignedDriver->hasScheduleConflict($startStr, $endStr, $lockedBooking->id, $pickupTime, $returnTime)) {
+                    throw ValidationException::withMessages([
+                        'start_date' => "Sopir {$assignedDriver->name} yang sudah ditugaskan bentrok jadwalnya pada tanggal tersebut.",
+                    ]);
+                }
+            }
+
             $schedule = Booking::calculateRentalSchedule(
                 $startDate,
                 $endDate,
@@ -211,6 +221,10 @@ class MarketingController extends Controller
                 'status' => 'waiting_admin',
                 'payment_status' => $validated['payment_status'],
                 'payment_method' => $validated['payment_method'],
+                'driver_id' => $withDriver ? $lockedBooking->driver_id : null,
+                'driver_commission_amount' => $withDriver ? $lockedBooking->driver_commission_amount : 0,
+                'driver_commission_status' => $withDriver ? $lockedBooking->driver_commission_status : 'pending',
+                'driver_commission_paid_at' => $withDriver ? $lockedBooking->driver_commission_paid_at : null,
                 'marketing_notes' => trim(($validated['marketing_notes'] ?? ($lockedBooking->marketing_notes ?? '')).$carChangeNote),
                 'verified_by_marketing_at' => now(),
             ]);

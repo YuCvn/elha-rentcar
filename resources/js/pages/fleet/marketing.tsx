@@ -15,7 +15,11 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PaginationBar } from '@/components/ui/pagination-bar';
 import { useSyncedSearch } from '@/hooks/use-synced-search';
-import { formatRupiah } from '@/lib/rental-utils';
+import {
+    applyCarImageFallback,
+    formatRupiah,
+    getCarImageSrc,
+} from '@/lib/rental-utils';
 import { getRoleTheme } from '@/lib/role-theme';
 import type { Car, PaginationMeta } from '@/types/rental';
 
@@ -205,11 +209,9 @@ export default function MarketingFleet({
                                 {/* Foto Mobil & Badge Status */}
                                 <div className="relative h-44 w-full overflow-hidden bg-muted">
                                     <img
-                                        src={
-                                            car.image_url ||
-                                            'https://www.elha.co.id/img/listmobil/mobil-avanza-all-new-cvt.jpeg'
-                                        }
+                                        src={getCarImageSrc(car.image_url)}
                                         alt={car.name}
+                                        onError={applyCarImageFallback}
                                         className="h-full w-full object-cover transition-transform duration-300 hover:scale-105"
                                         loading="lazy"
                                     />

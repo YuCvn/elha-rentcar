@@ -19,6 +19,7 @@ import type {
     Booking,
     BookingStatus,
     Car,
+    Driver,
     PaginationMeta,
     PaymentStatus,
 } from '@/types/rental';
@@ -30,6 +31,7 @@ interface BookingsPageProps {
     bookings: Booking[];
     pagination?: PaginationMeta;
     cars: Car[];
+    drivers?: Driver[];
     stats: BookingsStats;
     filters?: {
         search?: string;
@@ -44,15 +46,25 @@ export default function BookingsIndex({
     bookings,
     pagination,
     cars,
+    drivers = [],
     stats,
     filters,
 }: BookingsPageProps) {
     const page = usePage();
-    const initialCarId = useMemo(() => {
+    const { initialCarId, initialStartDate } = useMemo(() => {
         const query = page.url.split('?')[1] ?? '';
-        const raw = new URLSearchParams(query).get('car_id');
-        const parsed = raw ? Number(raw) : NaN;
-        return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+        const params = new URLSearchParams(query);
+        const rawCarId = params.get('car_id');
+        const parsed = rawCarId ? Number(rawCarId) : NaN;
+        const rawStartDate = params.get('start_date');
+        const validDate =
+            rawStartDate && /^\d{4}-\d{2}-\d{2}$/.test(rawStartDate)
+                ? rawStartDate
+                : null;
+        return {
+            initialCarId: Number.isFinite(parsed) && parsed > 0 ? parsed : null,
+            initialStartDate: validDate,
+        };
     }, [page.url]);
 
     const theme = getRoleTheme(userRole);
@@ -294,6 +306,7 @@ export default function BookingsIndex({
                     isReadOnly={isReadOnly}
                     currentUserId={currentUserId}
                     cars={cars}
+                    drivers={drivers}
                     onClose={() => setActiveWorkflowBooking(null)}
                 />
             )}
@@ -302,6 +315,7 @@ export default function BookingsIndex({
                 <CreateBookingModal
                     cars={cars}
                     initialCarId={initialCarId}
+                    initialStartDate={initialStartDate}
                     userRole={userRole}
                     onClose={() => setIsCreateModalOpen(false)}
                 />

@@ -17,6 +17,7 @@ use Illuminate\Support\Str;
  * @property string $booking_code
  * @property int|null $user_id
  * @property int $car_id
+ * @property int|null $driver_id
  * @property string $customer_name
  * @property string $customer_phone
  * @property string|null $customer_email
@@ -39,6 +40,9 @@ use Illuminate\Support\Str;
  * @property string $return_location
  * @property int $car_price_per_day
  * @property int $driver_fee_total
+ * @property int $driver_commission_amount
+ * @property string $driver_commission_status
+ * @property Carbon|null $driver_commission_paid_at
  * @property int $overtime_fee
  * @property int $penalty_fee
  * @property int $total_price
@@ -57,6 +61,12 @@ use Illuminate\Support\Str;
  * @property string $status
  * @property string $payment_status
  * @property string $payment_method
+ * @property string|null $payment_gateway
+ * @property string|null $payment_reference
+ * @property string|null $payment_checkout_url
+ * @property Carbon|null $payment_expires_at
+ * @property string|null $payment_gateway_status
+ * @property Carbon|null $payment_paid_at
  * @property string|null $notes
  * @property string|null $marketing_notes
  * @property Carbon|null $verified_by_marketing_at
@@ -65,12 +75,14 @@ use Illuminate\Support\Str;
  * @property Carbon|null $updated_at
  * @property-read bool $is_locked
  * @property-read Car|null $car
+ * @property-read Driver|null $driver
  * @property-read User|null $user
  */
 #[Fillable([
     'booking_code',
     'user_id',
     'car_id',
+    'driver_id',
     'customer_name',
     'customer_phone',
     'customer_email',
@@ -93,6 +105,9 @@ use Illuminate\Support\Str;
     'return_location',
     'car_price_per_day',
     'driver_fee_total',
+    'driver_commission_amount',
+    'driver_commission_status',
+    'driver_commission_paid_at',
     'overtime_fee',
     'penalty_fee',
     'total_price',
@@ -111,6 +126,12 @@ use Illuminate\Support\Str;
     'status',
     'payment_status',
     'payment_method',
+    'payment_gateway',
+    'payment_reference',
+    'payment_checkout_url',
+    'payment_expires_at',
+    'payment_gateway_status',
+    'payment_paid_at',
     'notes',
     'marketing_notes',
     'verified_by_marketing_at',
@@ -124,12 +145,15 @@ class Booking extends Model
     protected function casts(): array
     {
         return [
+            'driver_id' => 'integer',
             'start_date' => 'date:Y-m-d',
             'end_date' => 'date:Y-m-d',
             'total_days' => 'integer',
             'with_driver' => 'boolean',
             'car_price_per_day' => 'integer',
             'driver_fee_total' => 'integer',
+            'driver_commission_amount' => 'integer',
+            'driver_commission_paid_at' => 'datetime',
             'overtime_fee' => 'integer',
             'penalty_fee' => 'integer',
             'total_price' => 'integer',
@@ -138,6 +162,8 @@ class Booking extends Model
             'security_deposit' => 'integer',
             'initial_odometer' => 'integer',
             'final_odometer' => 'integer',
+            'payment_expires_at' => 'datetime',
+            'payment_paid_at' => 'datetime',
             'verified_by_marketing_at' => 'datetime',
             'confirmed_by_admin_at' => 'datetime',
         ];
@@ -151,6 +177,16 @@ class Booking extends Model
     public function car(): BelongsTo
     {
         return $this->belongsTo(Car::class)->withTrashed();
+    }
+
+    /**
+     * Relasi ke sopir yang ditugaskan (termasuk arsip agar histori komisi & perjalanan tetap terjaga).
+     *
+     * @return BelongsTo<Driver, $this>
+     */
+    public function driver(): BelongsTo
+    {
+        return $this->belongsTo(Driver::class)->withTrashed();
     }
 
     /**

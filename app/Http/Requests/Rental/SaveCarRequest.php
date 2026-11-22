@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Rental;
 
 use App\Models\Car;
+use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -51,7 +52,30 @@ class SaveCarRequest extends FormRequest
             'price_per_day' => ['required', 'integer', 'min:100000'],
             'with_driver_price' => ['required', 'integer', 'min:0'],
             'status' => ['required', 'string', Rule::in(['available', 'rented', 'maintenance'])],
-            'image_url' => ['nullable', 'string', 'url:http,https', 'max:500'],
+            'image_file' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:4096'],
+            'remove_image' => ['nullable', 'boolean'],
+            'image_url' => [
+                'nullable',
+                'string',
+                'max:500',
+                function (string $attribute, mixed $value, Closure $fail): void {
+                    if (! is_string($value) || trim($value) === '') {
+                        return;
+                    }
+
+                    $trimmed = trim($value);
+                    if (preg_match('/^\/(?:images|storage)\/cars\/[A-Za-z0-9_\-]+\.(?:jpg|jpeg|png|webp|svg)$/i', $trimmed) === 1) {
+                        return;
+                    }
+
+                    $scheme = strtolower((string) parse_url($trimmed, PHP_URL_SCHEME));
+                    if (filter_var($trimmed, FILTER_VALIDATE_URL) !== false && in_array($scheme, ['http', 'https'], true)) {
+                        return;
+                    }
+
+                    $fail('Foto armada harus berupa file gambar yang valid atau URL http:// / https:// yang sah.');
+                },
+            ],
             'description' => ['nullable', 'string', 'max:1000'],
             'features_text' => ['nullable', 'string', 'max:500'],
         ];
@@ -67,7 +91,9 @@ class SaveCarRequest extends FormRequest
             'brand.required' => 'Merek mobil wajib diisi.',
             'license_plate.unique' => 'Nomor polisi sudah terdaftar pada armada lain.',
             'price_per_day.min' => 'Tarif sewa per hari minimal Rp 100.000.',
-            'image_url.url' => 'URL foto mobil harus diawali http:// atau https://.',
+            'image_file.image' => 'File foto armada harus berupa gambar yang valid.',
+            'image_file.mimes' => 'Format foto armada harus JPG, JPEG, PNG, atau WEBP.',
+            'image_file.max' => 'Ukuran file foto armada maksimal 4 MB.',
         ];
     }
 }

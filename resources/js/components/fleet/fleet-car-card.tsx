@@ -9,7 +9,11 @@ import {
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { formatRupiah, getCarStatusBadge } from '@/lib/rental-utils';
+import {
+    applyCarImageFallback,
+    formatRupiah,
+    getCarStatusBadge,
+} from '@/lib/rental-utils';
 import { getRoleTheme } from '@/lib/role-theme';
 import type { Car } from '@/types/rental';
 
@@ -47,6 +51,7 @@ export function FleetCarCard({
                     <img
                         src={car.image_url}
                         alt={car.name}
+                        onError={applyCarImageFallback}
                         className="size-full object-cover"
                     />
                 ) : (

@@ -8,6 +8,7 @@ import {
     DialogDescription,
     DialogTitle,
 } from '@/components/ui/dialog';
+import { applyCarImageFallback } from '@/lib/rental-utils';
 import type { Car } from '@/types/rental';
 
 interface CarImageLightboxProps {
@@ -109,6 +110,7 @@ export function CarImageLightbox({ car, onClose }: CarImageLightboxProps) {
                     <img
                         src={car.image_url}
                         alt={car.name}
+                        onError={applyCarImageFallback}
                         style={{
                             transform: `scale(${zoomScale})`,
                             transition: 'transform 0.15s ease',
